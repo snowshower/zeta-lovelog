@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<link rel="stylesheet" href="/extension/frame/highlight.css">
+<style>body{margin:0;font:14px sans-serif}[role=log]{display:flex;flex-direction:column-reverse;height:600px;overflow:auto;overflow-anchor:none}.list{position:relative;flex-shrink:0;margin-bottom:auto}.list>div{position:absolute;left:0;right:0;height:90px;overflow:hidden}</style>
+<p style="display:none">가상 데이터만 쓰는 점검용 채팅 프레임. 화면 근처만 그리고, 맨 위에 닿으면 오래된 대화를 더 불러온다.</p>
+<div role="log"><div class="list"></div></div>
+<script>
+  window.chrome = parent.frameChrome;
+  const me = new URLSearchParams(parent.initialSearch).get('me') || '지훈';
+  const TOTAL = 60, H = 90, PAGE = 40;
+  const all = [];
+  const row = (cls, name, t) => `<div class="${cls} flex items-start py-2"><span class="caption1">${name}</span><div class="chat"><p>${t}</p></div></div>`;
+  for (let n = 1; n <= TOTAL; n++) {
+    all.push([`message-u${n}`, row('ml-auto', me, `${n}번째 인사.`)]);
+    all.push([`message-c${n}`, row('', '한서아', n % 10 === 0 ? '<em>책장을 넘기던 손이 멈춘다. 서아가 피식 웃는다. 창밖에는 아직 비가 내린다.</em>' : n % 15 === 5 ? `${me} 씨, 왔어요?` : '책을 정리하던 참이에요.')]);
+  }
+  let start = all.length - PAGE, loading = false;
+  const log = document.querySelector('[role=log]'), list = document.querySelector('.list');
+  function paint() {
+    const items = all.slice(start);
+    list.style.height = items.length * H + 'px';
+    // 제타처럼 맨 아래가 0이고 위로 갈수록 음수다.
+    const off = items.length * H - 600 + log.scrollTop;
+    const a = Math.max(0, Math.floor(off / H) - 4), b = Math.min(items.length, Math.ceil((off + 600) / H) + 4);
+    list.innerHTML = items.slice(a, b).map(([k, html], i) => `<div data-index="${a + i}" data-key="${k}" style="top:${(a + i) * H}px">${html}</div>`).join('');
+    if (off < 50 && start > 0 && !loading) {
+      loading = true;
+      setTimeout(() => { const add = Math.min(PAGE, start); start -= add; loading = false; paint(); }, 900);
+    }
+  }
+  log.addEventListener('scroll', paint);
+  paint();
+</script>
+<script src="/extension/frame/reader.js"></script>
+<script src="/extension/frame/main.js"></script>

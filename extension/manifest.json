@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "심증",
+  "version": "0.1.0",
+  "description": "제타 대화에서 상대가 보인 사소한 반응을 모으는 관찰일지",
+  "minimum_chrome_version": "111",
+  "permissions": ["storage"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["https://zeta-ai.io/*"],
+      "js": ["lib/detect.js", "lib/ledger.js", "panel/style.js", "panel/panel.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://frame.pingpong.ai/*"],
+      "js": ["frame/reader.js", "frame/main.js"],
+      "css": ["frame/highlight.css"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}

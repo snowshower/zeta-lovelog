@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>심증 점검 (가상 데이터)</title>
+<style>
+  body { font: 14px sans-serif; } [role=log] { position: relative; width: 600px; height: 700px; overflow: auto; }
+  .list { position: relative; } .slides { display: flex; } .slides > div { flex: 0 0 600px; }
+</style>
+<p>가상 인물과 새로 쓴 문장만 쓰는 개발용 점검 화면입니다. 제타 채팅 목록의 구조를 흉내 냅니다.</p>
+<iframe src="https://frame.pingpong.ai/#run=dev" loading="lazy" style="display:none"></iframe>
+<div role="log"><div class="list"></div></div>
+<script>
+  // chrome API 대역. 저장은 메모리에만 한다.
+  const mem = {};
+  const listeners = [];
+  window.chrome = {
+    runtime: { id: 'dev', onMessage: { addListener: (f) => listeners.push(f) }, sendMessage: async () => {} },
+    storage: { local: { get: async (k) => (k in mem ? { [k]: structuredClone(mem[k]) } : {}), set: async (o) => void Object.assign(mem, structuredClone(o)) } },
+  };
+  const goRoom = (id) => history.replaceState(null, '', `/rooms/${id}`);
+  const md = (t) => t.split('|').map((p) => `<p>${p.replace(/\*(.+?)\*/g, '<em>$1</em>')}</p>`).join('');
+  const user = (t, name = '지훈') => `<div class="ml-auto flex flex-row items-start py-2"><div><div><span class="caption1">${name}</span></div><div class="chat">${md(t)}</div></div></div>`;
+  const char = (t, name = '한서아') => `<div class="flex flex-row items-start py-2"><div><div><span class="caption1">${name}</span></div><div class="chat">${md(t)}</div></div></div>`;
+  const narr = (t) => `<div class="flex"><div class="chat">${md(t)}</div></div>`;
+  // items: [[key, html], ...]
+  function draw(items, from = 0) {
+    document.querySelector('.list').innerHTML = items.map(([k, html], i) => `<div data-index="${i + from}" data-key="${k}">${html}</div>`).join('');
+  }
+  const push = () => listeners.forEach((f) => f({ type: 'sj:snapshot', snapshot: { ...SJ.reader.read(document), runId: 'dev' } }, { id: 'dev' }));
+  const base = [
+    ['first-guide', ''],
+    ['message-0', narr('비 오는 오후의 책방.') + char('*피식 웃으며 고개를 든다.*|어서 와요.')],
+    ['message-1', user('안녕하세요.')],
+    ['message-2', char('*당신의 얼굴을 가만히 바라본다.*|왔어요?')],
+    ['message-3', user('지난번 책, 재밌었어요.')],
+    ['message-4', char('기억하네요, 지훈 씨.|*피식 웃는다.*') + narr('서아의 귀 끝이 붉어졌다.') + `<div class="slides"><div>${char('*눈을 피한다.*')}</div><div><div data-testid="message-loading">...</div></div></div>`],
+  ];
+</script>
+<script src="/extension/lib/detect.js"></script>
+<script src="/extension/lib/ledger.js"></script>
+<script src="/extension/frame/reader.js"></script>
+<script src="/extension/panel/style.js"></script>
+<script>goRoom('room-1'); draw(base);</script>
+<script src="/extension/panel/panel.js"></script>
+<script>
+  push();
+  // 화면 밖 로딩 칸이 있어도 마지막 턴은 확정되고, 화면 안에 있으면 아직 생성 중이다.
+  window.check = () => {
+    const last = () => SJ.reader.read(document).turns.at(-1).complete;
+    const idle = last();
+    const slides = document.querySelector('.slides');
+    slides.prepend(slides.lastElementChild);
+    const generating = last();
+    slides.append(slides.firstElementChild);
+    return { idle, generating, ok: idle === true && generating === false };
+  };
+</script>
