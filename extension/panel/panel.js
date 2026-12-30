@@ -25,6 +25,13 @@
     avert: '처음 시선을 돌린 순간',
   };
 
+  // 특별한 순간의 문구. 내가 먼저 한 것과 상대가 처음 해 준 것을 나란히 둔다.
+  const SPECIAL = {
+    laugh: { stamp: '첫 웃음', mine: '내가 웃었다', theirs: '웃었다' },
+    name: { stamp: '첫 이름', mine: '내가 이름을 불렀다', theirs: '내 이름을 불렀다' },
+    blush: { stamp: '첫 홍조', mine: '내가 얼굴을 붉혔다', theirs: '얼굴을 붉혔다' },
+  };
+
   let current = null; // { id, record, snapshot }
   let openRow = null;
   let openCard = null;
@@ -236,7 +243,7 @@
     const code = name.charCodeAt(name.length - 1) - 0xac00;
     return `${name}${code >= 0 && code <= 11171 && code % 28 ? '이' : '가'}`;
   };
-  const titleOf = (card, record) => (card.link ? `이번엔 ${withSubject(shortName(record))} 웃었다` : FIRST_TITLE[card.items[0].action]);
+  const titleOf = (card, record) => (card.link ? `이번엔 ${withSubject(shortName(record))} ${SPECIAL[card.link.action].theirs}` : FIRST_TITLE[card.items[0].action]);
 
   let toastTimer = 0;
   function hideToast() {
@@ -268,25 +275,18 @@
   const scenesOf = (cards) => cards.filter((c) => c.link);
   const isUnread = (card) => (current.record.unread || []).includes(card.key);
 
-  // 알림과 목록에서 카드를 바로 연다. 특별한 순간이 하나뿐이면 그 쪽이 곧 카드다.
+  // 알림과 목록에서 카드를 바로 연다.
   function openLog(key) {
     const cards = current ? cardsNow() : [];
     const card = cards.find((c) => c.key === key);
     if (!card) return;
     if (folding) stopBookMotion();
-    const solo = !!card.link && scenesOf(cards).length === 1;
-    turnPage(card.link ? 2 : 1, solo ? 'tab-2' : 'back', () => {
+    turnPage(card.link ? 2 : 1, 'back', () => {
       collapsed = false;
-      openCard = solo ? null : key;
+      openCard = key;
       if (card.link && effects && isUnread(card)) sparkle = { key, start: Date.now() };
     });
     enqueue(() => markRead(key));
-  }
-
-  function goPage(to, focus) {
-    const scenes = to === 2 ? scenesOf(cardsNow()) : [];
-    if (scenes.length === 1) return openLog(scenes[0].key);
-    turnPage(to, focus);
   }
 
   // 새 쪽을 먼저 그려 두고, 넘어가는 종이만 그 위에 겹쳐 움직인다. 넘기는 중에도 새 쪽을 바로 누를 수 있다.
@@ -480,10 +480,11 @@
       );
     }
     const { link } = card;
-    const laugh = card.items.find((f) => f.action === 'laugh');
-    const rest = card.items.filter((f) => f !== laugh);
-    const mine = { ...link.laugh, key: link.key };
-    const theirs = { key: link.key, quote: link.quote, kind: link.kind };
+    const words = SPECIAL[link.action];
+    const now = card.items.find((f) => f.action === link.action);
+    const rest = card.items.filter((f) => f !== now);
+    const mine = { ...(link.own || link.laugh), key: link.key };
+    const theirs = link.quote && { key: link.key, quote: link.quote, kind: link.kind };
     const twinkle = () => sparkle && sparkle.key === card.key && resume(h('i', { class: 'spark', 'aria-hidden': 'true' }, '✧'), sparkle.start);
     return [
       h(
@@ -491,17 +492,92 @@
         { class: 'card unlocked', style: sparkle && sparkle.key === card.key ? `--since: ${sparkle.start - Date.now()}ms` : undefined },
         twinkle(),
         twinkle(),
-        h('p', { class: 'meta' }, '✦ 특별한 순간'),
-        h('span', { class: 'scene-stamp' }, '♥ 첫 웃음'),
+        h('span', { class: 'scene-stamp' }, `♥ ${words.stamp}`),
         h('h3', {}, titleOf(card, record)),
-        cut('내가 웃었다', [mine.quote !== theirs.quote && quoteButton(mine, 'card-quote-mine'), quoteButton(theirs, 'card-quote-before')]),
+        cut(words.mine, [(!theirs || mine.quote !== theirs.quote) && quoteButton(mine, 'card-quote-mine'), theirs && quoteButton(theirs, 'card-quote-before')]),
         h('p', { class: 'later' }, `${record.ledger.turns.findIndex((t) => t.key === card.key) - record.ledger.turns.findIndex((t) => t.key === link.key)}번의 대화 뒤`),
-        cut(`${withSubject(shortName(record))} 웃었다`, quoteButton(laugh, 'card-quote-laugh')),
+        cut(`${withSubject(shortName(record))} ${words.theirs}`, quoteButton(now, `card-quote-${link.action}`)),
         jumpHint()
       ),
       rest.length > 0 && h('article', { class: 'card' }, rest.map((f) => [h('h3', {}, FIRST_TITLE[f.action]), quoteButton(f, `card-quote-${f.action}`)])),
     ];
   }
+
+  // 특별한 순간은 앨범처럼 붙여 둔다. 사진을 누르면 두 장면이 담긴 카드가 열린다.
+  // 그림은 꽃말로 골랐다. 웃음은 비자나무꽃(사랑스러운 미소), 홍조는 함박꽃(수줍음), 이름은 개미취(당신을 잊지 않는다).
+  const INK = '#9c4a68';
+  const line = (d, fill = 'none', at, width = 3) => ({ d, fill, stroke: INK, 'stroke-width': width, transform: at });
+  const tint = (d, fill, at) => ({ d, fill, transform: at });
+  const oval = (x, y, rx, ry = rx) => `M${x - rx} ${y}a${rx} ${ry} 0 1 0 ${2 * rx} 0a${rx} ${ry} 0 1 0 ${-2 * rx} 0`;
+  const ring = (n, make, from = 0) => Array.from({ length: n }, (_, i) => make(from + (i * 360) / n));
+  // 비자나무꽃: 길쭉한 바늘잎 사이에 살구색 꽃이 몽글몽글 뭉쳐 핀다.
+  const puff = (n, r) => {
+    const at = (i) => [Math.sin((i * 2 * Math.PI) / n) * r, -Math.cos((i * 2 * Math.PI) / n) * r].map((v) => v.toFixed(2)).join(' ');
+    const bump = (r * Math.sin(Math.PI / n) * 1.12).toFixed(2);
+    return `M${at(0)}${Array.from({ length: n }, (_, i) => `A${bump} ${bump} 0 0 1 ${at(i + 1)}`).join('')}Z`;
+  };
+  const needle = (x, y, turn, size) => {
+    const at = `translate(${x} ${y}) rotate(${turn}) scale(${size})`;
+    return [line('M0 0C-5.500-12-5-38 0-50 5-38 5.500-12 0 0Z', '#b3cd98', at, 2.4), { ...line('M0-13V-38', 'none', at, 1.6), stroke: '#eaf2d8' }];
+  };
+  const blossom = (x, y, size, turn = 0) => {
+    const at = `translate(${x} ${y}) rotate(${turn}) scale(${size})`;
+    return [
+      tint(puff(9, 17), '#f7b98c', `translate(3.500 3.500) ${at}`),
+      line(puff(9, 16), '#ffdba6', at, 2.6),
+      tint(puff(7, 8.5), '#fff0cf', at),
+    ];
+  };
+  const aster = (x, y, size) => {
+    const at = `translate(${x} ${y}) scale(${size})`;
+    return [
+      tint(oval(4, 4, 25), '#c3aee6', at),
+      ...ring(13, (r) => line('M0-7C-6-15-5-27 0-28 5-27 6-15 0-7Z', '#cdb8f0', `${at} rotate(${r})`, 2)),
+      line(oval(0, 0, 8.5), '#f1bd55', at, 2.8),
+    ];
+  };
+  // 왼쪽 위에 적는 꽃 이름과 겹치지 않게 그림을 조금 비켜 둔다.
+  const SHIFT = { laugh: '-3 -7', blush: '-13 -1', name: '-4 -2' };
+  const FLOWERS = { laugh: ['비자나무꽃', '사랑스러운 미소'], blush: ['함박꽃', '수줍음'], name: ['개미취', '당신을 잊지 않는다'] };
+  const DOODLES = {
+    laugh: [
+      line('M22 110Q70 92 98 58T132 20', 'none', undefined, 3.2),
+      ...[[40, 102, -28, 0.86], [58, 92, -38, 0.98], [77, 79, -46, 1], [95, 61, -50, 0.94], [111, 42, -46, 0.8], [46, 100, 112, 0.86], [66, 88, 106, 0.98], [86, 71, 98, 1], [102, 53, 90, 0.94], [117, 36, 80, 0.78], [131, 22, 38, 0.36]].flatMap((n) => needle(...n)),
+      ...blossom(54, 95, 0.68, 12),
+      ...blossom(108, 46, 0.64, 30),
+      ...blossom(81, 74, 0.9),
+    ],
+    blush: [
+      line('M78 84Q82 100 78 116', 'none', undefined, 3.4),
+      line('M79 104C64 92 46 92 34 100 46 110 66 112 79 104Z', '#b9cf9c'),
+      line('M81 102C94 90 114 90 126 97 114 108 94 110 81 102Z', '#a9c38d'),
+      tint(oval(84, 54, 41), '#f6a5b8'),
+      ...ring(7, (r) => line('M0-8C-20-18-22-38-9-42-5-43-2-41 0-38 2-41 5-43 9-42 22-38 20-18 0-8Z', '#fbc6d2', `translate(80 50) rotate(${r})`)),
+      ...ring(5, (r) => line('M0-4C-13-9-15-23-6-26-3-27-1-25 0-23 1-25 3-27 6-26 15-23 13-9 0-4Z', '#f7a9bc', `translate(80 50) rotate(${r})`, 2.8), 26),
+      line(oval(80, 50, 9), '#f6cd68', undefined, 2.8),
+    ],
+    name: [
+      line('M58 58Q74 88 80 118M110 58Q100 88 80 106M82 96Q84 70 84 40', 'none', undefined, 3.2),
+      line('M76 102C62 88 46 88 36 92 46 106 62 110 76 102Z', '#b9cf9c'),
+      line('M84 106C98 94 114 94 124 99 112 110 96 112 84 106Z', '#a9c38d'),
+      ...aster(118, 50, 0.86),
+      ...aster(46, 52, 0.92),
+      ...aster(83, 33, 1),
+    ],
+  };
+  const photo = (c, record) => {
+    const { action } = c.link;
+    const title = titleOf(c, record);
+    return h(
+      'button',
+      { class: `photo ${action}`, 'data-focus': `card-${c.key}`, title, 'aria-label': isUnread(c) ? `${title}, 새 기록` : title, onclick: () => openLog(c.key) },
+      svg('svg', { viewBox: `${SHIFT[action]} 160 120`, 'aria-hidden': 'true' }, ...DOODLES[action].map((path) => svg('path', { ...path, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }))),
+      h('em', {}, FLOWERS[action][0]),
+      h('span', {}, SPECIAL[action].stamp),
+      h('small', {}, h('b', {}, '꽃말'), ` ${FLOWERS[action][1]}`),
+      isUnread(c) && h('i', { class: 'dot' })
+    );
+  };
 
   function log(sum, record) {
     if (openCard) {
@@ -524,8 +600,7 @@
     if (page === 2) {
       const scenes = scenesOf(sum.cards);
       if (!scenes.length) return h('p', { class: 'empty' }, '지나간 장면과 이어지는 순간이 오면 여기에 붙여 둘게요.');
-      if (scenes.length === 1) return detail(scenes[0], record);
-      return scenes.map((c) => row(c, 'row special'));
+      return h('div', { class: `album of-${scenes.length}` }, scenes.map((c) => photo(c, record)));
     }
     const others = sum.cards.filter((c) => !c.link);
     if (!others.length) return h('p', { class: 'empty' }, '첫 순간이 생기면 여기에 남아요.');
@@ -537,13 +612,13 @@
     const cards = cardsNow();
     const news = [false, cards.some((c) => !c.link && isUnread(c)), cards.some((c) => c.link && isUnread(c))];
     return h('nav', { class: 'tabs', 'aria-label': '다이어리 쪽' }, PAGES.map((p, i) =>
-      h('button', { class: `tab tab-${i}`, 'data-focus': `tab-${i}`, 'aria-current': page === i ? 'page' : undefined, 'aria-label': news[i] ? `${p.name}, 새 기록 있음` : p.name, onclick: () => goPage(i, `tab-${i}`) },
+      h('button', { class: `tab tab-${i}`, 'data-focus': `tab-${i}`, 'aria-current': page === i ? 'page' : undefined, 'aria-label': news[i] ? `${p.name}, 새 기록 있음` : p.name, onclick: () => turnPage(i, `tab-${i}`) },
         p.name, news[i] && h('i', { class: 'dot' }))));
   };
   const pager = () =>
     h('div', { class: 'pager' },
-      page > 0 ? h('button', { class: 'link', 'data-focus': 'prev', onclick: () => goPage(page - 1, page > 1 ? 'prev' : 'next') }, h('i', { 'aria-hidden': 'true' }, '‹'), ` ${PAGES[page - 1].name}`) : h('span', {}),
-      page < 2 && h('button', { class: 'link', 'data-focus': 'next', onclick: () => goPage(page + 1, page < 1 ? 'next' : 'prev') }, `${PAGES[page + 1].name} `, h('i', { 'aria-hidden': 'true' }, '›')));
+      page > 0 ? h('button', { class: 'link', 'data-focus': 'prev', onclick: () => turnPage(page - 1, page > 1 ? 'prev' : 'next') }, h('i', { 'aria-hidden': 'true' }, '‹'), ` ${PAGES[page - 1].name}`) : h('span', {}),
+      page < 2 && h('button', { class: 'link', 'data-focus': 'next', onclick: () => turnPage(page + 1, page < 1 ? 'next' : 'prev') }, `${PAGES[page + 1].name} `, h('i', { 'aria-hidden': 'true' }, '›')));
 
   // 답을 지워 카드가 사라졌으면 점도 남기지 않는다.
   const hasNews = () => !!current && (current.record.unread || []).length > 0 && cardsNow().some((c) => current.record.unread.includes(c.key));
@@ -552,7 +627,7 @@
   const tome = () => h('div', { class: 'tome', 'aria-hidden': 'true' }, h('i', { class: 'tome-cover' }), h('i', { class: 'tome-side' }), h('i', { class: 'tome-foot' }));
   const svg = (tag, attrs, ...children) => {
     const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
-    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    for (const [k, v] of Object.entries(attrs)) if (v !== undefined) el.setAttribute(k, v);
     el.append(...children);
     return el;
   };
@@ -720,7 +795,6 @@
         const sum = L.summarize(current.record.ledger, { userNameSet: !!nameOf(current.record) });
         const entries = page > 0 && log(sum, current.record);
         const focused = !!(openRow || openCard);
-        const solo = page === 2 && !openCard && scenesOf(sum.cards).length === 1;
         body = [
           h('div', { class: 'identity' }, who(current.record), page < 2 && heartRow(current.record)),
           page === 0 && !focused && h('p', { class: 'meta started' }, since(current.record)),
@@ -728,7 +802,7 @@
           page === 0 && (openRow
             ? h('section', { class: 'evidence-page' }, rows(sum))
             : h('section', { class: 'observation' }, h('h2', { class: 'section-label' }, PAGES[0].name), h('div', { class: 'counter-grid' }, rows(sum)))),
-          page > 0 && h('section', { class: openCard || solo ? 'detail-page' : `timeline page-${page}` }, !openCard && !solo && h('h2', {}, PAGES[page].name), entries),
+          page > 0 && h('section', { class: openCard ? 'detail-page' : `timeline page-${page}` }, !openCard && h('h2', {}, PAGES[page].name), entries),
           !focused && !away && pager(),
           away && h('div', { class: 'bottom' }, h('button', { class: 'save', 'data-focus': 'to-bottom', onclick: () => post('sj:bottom') }, '최신 대화로 돌아가기 ↓')),
         ];

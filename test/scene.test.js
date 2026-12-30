@@ -67,7 +67,7 @@ test('시연: 정한 턴에서만 잡히고 강아지 사진과 인형은 빠진
 });
 test('시연: 34턴 첫 웃음이 10턴과 이어지고 알림은 한 번이다', () => {
   const { ledger, alerts, shown } = live(turns);
-  assert.deepEqual(shown, [['t10', false], ['t21', false], ['t34', true]]);
+  assert.deepEqual(shown, [['t10', false], ['t21', true], ['t34', true]]);
   const card = summarize(ledger, named).cards[0];
   assert.equal(card.link.key, 't10');
   assert.equal(card.link.far, true);
@@ -77,6 +77,13 @@ test('시연: 34턴 첫 웃음이 10턴과 이어지고 알림은 한 번이다'
   assert.equal(again.changed, false);
   assert.equal(announce(again.ledger, 't34', { alerts, ...named }), null);
   assert.equal(summarize(again.ledger, named).cards.length, 4);
+});
+test('시연: 21턴 첫 홍조가 17턴 내 홍조와 이어지고, 먼저 부르지 않은 이름은 이어지지 않는다', () => {
+  const { cards } = summarize(ledgerOf(turns), named);
+  const by = (id) => cards.find((c) => c.items.some((f) => f.action === id)).link;
+  assert.deepEqual([by('blush').action, by('blush').key, by('blush').own.mine], ['blush', 't17', true]);
+  assert.equal(by('name'), null);
+  assert.deepEqual(cards.filter((c) => c.link).map((c) => c.key), ['t34', 't21']);
 });
 test('시연: 앞 장면이 없으면 첫 웃음 카드다', () => {
   const { ledger, shown } = live(judge(demo.withoutScene));
@@ -114,4 +121,51 @@ test('거절이나 위협이 있는 턴은 조용히 저장하고 해금하지 �
   const a = announce(ledgerOf([...filler(6), T('s', [], SCENE), T('x', ['laugh'], { tense: true })]), 'x');
   assert.equal(a.quiet, true);
   assert.equal(a.card.link, null);
+});
+
+const mine = (user, blocks = [S('네.')], o = opts) => detectTurn({ user, blocks }, o).mine || {};
+for (const [name, user, blocks, want] of [
+  ['성을 뺀 이름', [S('서아야, 여기 봐.')], undefined, true],
+  ['이름과 씨', [S('한서아 씨는 안 추워요?')], undefined, true],
+  ['이름만 부름', [S('서아!')], undefined, true],
+  ['이름을 물음', [S('이름이 서아?')], undefined, false],
+  ['다른 말 속의 이름', [S('서아네 가게가 여기구나.')], undefined, false],
+  ['지문에 적힌 이름', [A('서아, 그 이름을 떠올린다.')], undefined, false],
+  ['상대가 스스로 말함', [S('네.')], [S('서아야, 정신 차려.')], false],
+]) test(`내가 부른 이름: ${name}`, () => assert.equal(!!mine(user, blocks).name, want));
+
+for (const [name, user, blocks, want] of [
+  ['내 지문', [A('얼굴이 빨개진다.')], undefined, true],
+  ['괄호로 쓴 동작', [S('(볼이 붉어지며) 아니에요.')], undefined, true],
+  ['상대 지문의 내 얼굴', [S('아니에요.')], [A('당신의 얼굴이 붉어진 걸 알아챈다.')], true],
+  ['내레이션의 붉어진 볼', [S('아니에요.')], [N('서아가 당신의 붉어진 볼을 바라본다.')], true],
+  ['내가 쓴 상대의 홍조', [A('너의 얼굴이 빨개졌다.')], undefined, false],
+  ['상대의 이름으로 쓴 홍조', [A('서아의 볼이 붉어졌다.')], undefined, false],
+  ['대사로만 말함', [S('얼굴이 빨개졌네요.')], undefined, false],
+  ['붉어지지 않음', [A('얼굴이 붉어지지 않는다.')], undefined, false],
+  ['상대의 홍조', [S('네.')], [A('볼이 붉어진다.')], false],
+  ['나를 보며 붉어진 상대', [S('네.')], [A('당신의 얼굴을 보며 볼이 붉어진다.')], false],
+]) test(`내 홍조: ${name}`, () => assert.equal(!!mine(user, blocks).blush, want));
+
+const MINE = (id, more) => ({ mine: { [id]: { quote: 'm', kind: 'speech', mine: true } }, ...more });
+const linkAt = (list, key) => summarize(ledgerOf(list), named).cards.find((c) => c.key === key).link;
+test('이름과 홍조는 내가 처음 한 때와 잇는다', () => {
+  for (const id of ['name', 'blush']) {
+    const link = linkAt([T('a', []), T('b', [], MINE(id)), T('c', [], MINE(id)), T('d', [id])], 'd');
+    assert.deepEqual([link.action, link.key, link.own.quote], [id, 'b', 'm']);
+  }
+});
+test('같은 턴이나 나중에 한 것, 다른 행동과는 잇지 않는다', () => {
+  assert.equal(linkAt([T('a', ['name'], MINE('name')), T('b', [])], 'a'), null);
+  assert.equal(linkAt([T('a', ['name']), T('b', [], MINE('name'))], 'a'), null);
+  assert.equal(linkAt([T('a', [], MINE('blush')), T('b', ['name'])], 'b'), null);
+});
+test('거절이나 위협이 있는 턴은 이름과 홍조도 잇지 않는다', () => {
+  assert.equal(linkAt([T('a', [], MINE('name', { tense: true })), T('b', ['name'])], 'b'), null);
+  assert.equal(linkAt([T('a', [], MINE('name')), T('b', ['name'], { tense: true })], 'b'), null);
+});
+test('한 턴에 여럿이 이어지면 웃음, 이름, 홍조 순으로 하나만 잇는다', () => {
+  const past = [T('a', [], { ...SCENE, ...MINE('name') }), T('b', [], MINE('blush'))];
+  assert.equal(linkAt([...past, T('x', ['laugh', 'name', 'blush'])], 'x').action, 'laugh');
+  assert.equal(linkAt([...past, T('x', ['name', 'blush'])], 'x').action, 'name');
 });

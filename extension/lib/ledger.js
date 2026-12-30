@@ -23,6 +23,7 @@
       } else {
         const next = { key: t.key, hits: t.hits, nameKnown: t.nameKnown, complete: !!t.complete };
         if (t.scene) next.scene = t.scene;
+        if (t.mine) next.mine = t.mine;
         if (t.tense) next.tense = true;
         fresh.push(next);
       }
@@ -84,15 +85,26 @@
       let card = cards.find((c) => c.key === f.key);
       if (!card) cards.push((card = { key: f.key, turn: f.turn, items: [], link: null }));
       card.items.push(f);
-      if (f.action !== 'laugh' || done[f.turn - 1].tense) continue;
-      // 첫 웃음보다 앞선 장면 가운데 가장 가까운 것과 잇는다. 턴 번호는 거리를 잴 때만 쓴다.
-      for (let i = f.turn - 2; i >= 0; i -= 1) {
-        if (!done[i].scene || done[i].tense) continue;
-        card.link = { key: done[i].key, ...done[i].scene, far: f.turn - 1 - i >= 10 };
-        break;
+    }
+    // 특별한 순간: 내가 먼저 했던 것을 나중에 상대가 처음 해 주었을 때. 한 턴에 여럿이면 이 순서로 하나만 잇는다.
+    for (const card of cards) {
+      if (done[card.turn - 1].tense) continue;
+      for (const action of ['laugh', 'name', 'blush']) {
+        if (card.link || !card.items.some((f) => f.action === action)) continue;
+        card.link = linkOf(done, card.turn - 1, action);
       }
     }
     return cards;
+  }
+
+  // 웃음은 상대가 나를 보다가 시선을 돌린 장면 가운데 가장 가까운 것과, 이름과 홍조는 내가 처음 한 때와 잇는다.
+  // 앞선 턴에서만 찾는다. 턴 번호는 거리를 잴 때만 쓴다.
+  function linkOf(done, at, action) {
+    const past = done.slice(0, at).map((t, i) => ({ t, i })).filter(({ t }) => !t.tense && (action === 'laugh' ? t.scene : t.mine && t.mine[action]));
+    const found = action === 'laugh' ? past.at(-1) : past[0];
+    if (!found) return null;
+    const { t, i } = found;
+    return { action, key: t.key, ...(action === 'laugh' ? t.scene : { own: t.mine[action] }), far: at - i >= 10 };
   }
 
   const QUIET_START = 5;

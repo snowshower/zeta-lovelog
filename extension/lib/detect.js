@@ -1,6 +1,6 @@
 // 행동 5종 규칙 감지. DOM과 저장소를 모르는 순수 함수만 둔다.
 // 입력 턴: { user: [{ kind, text }], blocks: [{ kind: 'speech' | 'action' | 'narration', text }] }
-// 사용자가 쓴 글(user)은 내 웃음을 찾을 때만 쓰고 횟수로 세지 않는다.
+// 사용자가 쓴 글(user)은 내 웃음, 내 홍조, 내가 부른 이름을 찾을 때만 쓰고 횟수로 세지 않는다.
 // 모호하면 세지 않는다. 결과의 각 항목은 원문 근거 구절을 함께 가진다.
 (function (root) {
   'use strict';
@@ -214,21 +214,46 @@
     return [...verbs, ...s.matchAll(noun)].filter((m) => !negated(s, m.index, m.index + m[0].length) && !unreal(s, m.index, m.index + m[0].length));
   }
 
+  // '당신의 얼굴이 붉어진다', '당신의 붉어진 볼' 같은 내 홍조.
+  function myBlushes(ctx, s, carried) {
+    if (/떠올|기억|기다|상상|그리워/.test(s)) return [];
+    const noun = new RegExp(
+      `(?:^|[\\s,'"“”‘’(*])(?:${ctx.me})의\\s(?:[가-힣]+\\s)?(?:붉어진|붉은|빨개진|빨간|발그레한|달아오른|상기된)\\s(?:얼굴|볼|뺨|양볼|두 볼|귀|귓불|귓가|목덜미)`,
+      'g'
+    );
+    const verbs = [...s.matchAll(PATTERNS.blush)].filter(
+      // '당신의 얼굴을 보며 볼이 붉어진다'에서 붉어진 쪽은 내가 아니다.
+      (m) => actorAt(ctx, s, m.index, carried) === 'user' && !/(?:을|를)\s[^,.]*(?:보|본|봤|만지|만진|감싸|감싼|쓰다듬|향)/.test(m[0])
+    );
+    return [...verbs, ...s.matchAll(noun)].filter((m) => !negated(s, m.index, m.index + m[0].length) && !unreal(s, m.index, m.index + m[0].length));
+  }
+
   // 내가 직접 쓴 지문. 여기서는 '나'가 나이고 '너'와 '당신'은 상대다. 대사에 적힌 웃음소리는 세지 않는다.
-  function laughInMyText(turn, opts) {
+  function inMyText(turn, opts, find) {
     const mine = makeContext(opts, true);
     for (const block of turn.user || []) {
       const parts = block.kind === 'action' ? [block.text] : [...block.text.matchAll(/\(([^)]+)\)/g)].map((m) => m[1]);
       for (const s of parts.flatMap((t) => sentences(markUser(t, opts.userAlias)))) {
-        if (myLaughs(mine, s, 'user').length) return { quote: clip(s, opts.userAlias), kind: 'action', mine: true };
+        if (find(mine, s, 'user').length) return { quote: clip(s, opts.userAlias), kind: 'action', mine: true };
       }
+    }
+    return null;
+  }
+
+  // 내가 대사에서 상대의 이름을 부른 문장.
+  function myNameCall(turn, opts) {
+    const ctx = { users: nameForms(opts.characterName) };
+    for (const block of turn.user || []) {
+      if (block.kind === 'action') continue;
+      const quote = findNameCall(ctx, block.text.replace(/\([^)]*\)/g, ' '));
+      if (quote) return { quote, kind: 'speech', mine: true };
     }
     return null;
   }
 
   // '내가 웃음 → 상대가 나를 봄 → 시선을 돌림'이 한 턴 안에서 이 순서로 나왔을 때만 장면으로 남긴다.
   function findScene(ctx, turn, opts, eachSentence) {
-    let laugh = laughInMyText(turn, opts);
+    let laugh = inMyText(turn, opts, myLaughs);
     let gazed = false;
     let scene = null;
     eachSentence((s, carried, kind) => {
@@ -254,8 +279,9 @@
   // 위협이나 뚜렷한 거절이 있는 턴은 기록만 하고 설레는 연출을 하지 않는다.
   const TENSE = /협박|죽여|죽일|때리|때렸|피투성이|겁에 질|비명|하지 ?마[.!세요]|싫어(?!하)|싫다고|그만해|꺼져|만지지 마|손대지 마|소름|혐오|경멸/;
 
-  function detectTurn(turn, opts) {
-    const ctx = makeContext(opts || {});
+  function detectTurn(turn, given) {
+    const opts = given || {};
+    const ctx = makeContext(opts);
     const hits = {};
     // 내 이름이 없으면 0회가 아니라 '판정하지 않음'이다.
     const nameKnown = ctx.users.length > 0;
@@ -289,6 +315,16 @@
     const out = { hits, nameKnown };
     const scene = hits.gaze && hits.avert && findScene(ctx, turn, opts, walk);
     if (scene) out.scene = scene;
+    // 상대가 나중에 같은 것을 처음 해 주었을 때 이을 수 있게, 내가 먼저 한 것을 남긴다.
+    const mine = {};
+    const called = myNameCall(turn, opts);
+    if (called) mine.name = called;
+    let blushed = inMyText(turn, opts, myBlushes);
+    walk((s, carried, kind) => {
+      if (!blushed && myBlushes(ctx, s, carried).length) blushed = { quote: clip(s, opts.userAlias), kind };
+    });
+    if (blushed) mine.blush = blushed;
+    if (called || blushed) out.mine = mine;
     if (TENSE.test((turn.blocks || []).map((b) => b.text).join(' '))) out.tense = true;
     return out;
   }
