@@ -31,6 +31,6 @@
     $('unlock').disabled = true;
     status('');
     await SJ.chat.play(34, turns[33], 700);
-    status('알림이나 러브로그를 눌러 보세요.');
+    status('알림이나 설렌 순간을 눌러 보세요.');
   });
 })();

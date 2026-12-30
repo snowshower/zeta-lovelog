@@ -1,4 +1,4 @@
-// 제타 상위 페이지의 관찰일지 패널. 채팅 프레임이 보낸 턴을 판정하고 방별 기록에 합친다.
+// 제타 상위 페이지의 다이어리 패널. 채팅 프레임이 보낸 턴을 판정하고 방별 기록에 합친다.
 (function () {
   'use strict';
   if (window.top !== window || document.getElementById('simjeung-root')) return;
@@ -6,6 +6,18 @@
   const { detect, ledger: L } = globalThis.SJ;
   // 시연 화면은 같은 코드를 쓰되 저장소와 메시지 통로만 바꿔 끼운다.
   const chrome = globalThis.SJ.bridge || globalThis.chrome;
+  // 페이지 글꼴과 구분되는 이름으로 등록한다. 시연도 같은 로컬 파일을 사용한다.
+  const fontBase = typeof chrome.runtime.getURL === 'function'
+    ? chrome.runtime.getURL('fonts/')
+    : new URL('../fonts/', document.currentScript.src).href;
+  for (const [family, file] of [['SJ Jangmi', 'NanumJangmi.woff2'], ['SJ Neuris', 'NanumNeuris.woff2']]) {
+    const face = new FontFace(family, `url("${fontBase}${file}")`, {
+      weight: '400', display: 'swap', sizeAdjust: family === 'SJ Neuris' ? '140%' : '120%',
+      ascentOverride: '85%', descentOverride: '20%', lineGapOverride: '0%',
+    });
+    document.fonts.add(face);
+    face.load().catch(() => console.warn('[러브로그] 글꼴을 불러오지 못했어요:', family));
+  }
   const FIRST_TITLE = {
     name: '처음 내 이름을 부른 순간',
     laugh: '처음 웃은 순간',
@@ -16,7 +28,7 @@
   let current = null; // { id, record, snapshot }
   let openRow = null;
   let openCard = null;
-  let openScenes = false; // 해금된 장면만 보는 화면
+  let page = 0; // PAGES의 순서. 펼친 쪽
   let collapsed = window.innerWidth < (chrome.openFrom || 1100);
   let stale = false;
   let jumpFailed = false;
@@ -26,7 +38,7 @@
   const hasGap = (record) => record.ledger.turns.some((t) => t.gap);
   // 이름을 나중에 알아서 아직 호명을 찾아보지 않은 턴이 있다.
   let lastName = ''; // 가장 최근에 대화할 때 쓴 프로필 이름
-  let effects = true; // 하트 연출과 알림
+  let effects = true; // 심박수 변화와 알림
   let beat = null; // 하트가 뛰는 중이면 { kind: 'glow' | 'first' | 'unlock', bpm, start }
   let beatTimer = 0;
   let sparkle = null; // 새 해금 카드를 처음 열 때만 반짝인다. { key, start }
@@ -49,7 +61,7 @@
       if (!alive()) {
         stale = true;
         render();
-      } else console.warn('[심증]', e && e.message);
+      } else console.warn('[러브로그]', e && e.message);
     });
     return queue;
   };
@@ -61,7 +73,7 @@
 
   function judge(snap, record) {
     const names = { characterName: record.characterName, userName: record.userName, userAlias: snap.userName };
-    // 심증을 켜기 전 대화는 대상이 아니다. 위로 스크롤해도 기록을 시작한 턴보다 앞은 버린다.
+    // 러브로그를 켜기 전 대화는 대상이 아니다. 위로 스크롤해도 기록을 시작한 턴보다 앞은 버린다.
     const start = record.ledger.turns[0];
     const from = start ? snap.turns.findIndex((t) => t.key === start.key) : -1;
     return snap.turns.slice(Math.max(0, from)).map((t) => {
@@ -104,8 +116,7 @@
     if (!current || current.id !== id) {
       openRow = null;
       openCard = null;
-      openScenes = false;
-      logsTop = 0;
+      page = 0;
     }
     current = { id, roomId, record: next, snapshot: snap };
     if (scan === 'running' && !hasGap(next) && !nameStale(next)) post('sj:backfill-enough');
@@ -165,7 +176,7 @@
     await chrome.storage.local.set({ [id]: { ...record, characterName: name, ledger: L.emptyLedger(), alerts: [], unread: [] } });
     openRow = null;
     openCard = null;
-    openScenes = false;
+    page = 0;
     await apply(snapshot, roomId);
   }
 
@@ -206,7 +217,7 @@
       {
         class: e.kind === 'speech' ? 'quote speech' : 'quote',
         'data-focus': focus,
-        title: '그 순간 다시 보기',
+        title: '문장을 누르면 대화로 이어져요',
         onclick: () => {
           jumpFailed = false;
           jumpedFrom = focus;
@@ -214,10 +225,10 @@
           render();
         },
       },
-      e.quote
+      h('span', { class: 'quote-text' }, e.quote)
     );
   const jumpHint = () =>
-    h('p', { class: 'meta', role: 'status' }, jumpFailed ? '대화창에서 이 장면을 찾지 못했어요.' : '그 순간 다시 보기');
+    h('p', { class: 'meta jump-hint', role: 'status' }, jumpFailed ? '대화창에서 이 장면을 찾지 못했어요.' : '문장을 누르면 대화로 이어져요');
 
   // '한서아'는 제목에서 '서아'로 부른다.
   const shortName = (record) => detect.nameForms(record.characterName).pop() || '상대';
@@ -238,7 +249,7 @@
     const button = h(
       'button',
       { class: card.link ? 'toast unlock' : 'toast', onclick: () => { hideToast(); openLog(card.key); } },
-      h('span', { class: 'meta' }, card.link ? '✦ 장면 해금' : '♥ 새로운 순간'),
+      h('span', { class: 'meta' }, card.link ? '✦ 특별한 순간' : '♥ 새로운 순간'),
       h('span', { class: 'toast-title' }, titleOf(card, record))
     );
     toast.replaceChildren(button);
@@ -249,21 +260,85 @@
     toastTimer = setTimeout(expire, 3000);
   }
 
+  const PAGES = [
+    { name: '작은 반응들' },
+    { name: '설렌 순간' },
+    { name: '특별한 순간' },
+  ];
+  const scenesOf = (cards) => cards.filter((c) => c.link);
+  const isUnread = (card) => (current.record.unread || []).includes(card.key);
+
+  // 알림과 목록에서 카드를 바로 연다. 특별한 순간이 하나뿐이면 그 쪽이 곧 카드다.
   function openLog(key) {
-    const card = current && cardsNow().find((c) => c.key === key);
+    const cards = current ? cardsNow() : [];
+    const card = cards.find((c) => c.key === key);
     if (!card) return;
-    collapsed = false;
-    openCard = key;
-    openScenes = !!card.link; // 이전을 누르면 모아보기로 돌아간다
-    jumpFailed = false;
-    if (card.link && effects && (current.record.unread || []).includes(key)) sparkle = { key, start: Date.now() };
-    render('back');
-    const back = shadow.querySelector('[data-focus="back"]');
-    if (back) back.scrollIntoView({ block: 'nearest' });
-    const el = shadow.querySelector('.card');
-    if (el) el.scrollIntoView({ block: 'nearest' });
+    if (folding) stopBookMotion();
+    const solo = !!card.link && scenesOf(cards).length === 1;
+    turnPage(card.link ? 2 : 1, solo ? 'tab-2' : 'back', () => {
+      collapsed = false;
+      openCard = solo ? null : key;
+      if (card.link && effects && isUnread(card)) sparkle = { key, start: Date.now() };
+    });
     enqueue(() => markRead(key));
   }
+
+  function goPage(to, focus) {
+    const scenes = to === 2 ? scenesOf(cardsNow()) : [];
+    if (scenes.length === 1) return openLog(scenes[0].key);
+    turnPage(to, focus);
+  }
+
+  // 새 쪽을 먼저 그려 두고, 넘어가는 종이만 그 위에 겹쳐 움직인다. 넘기는 중에도 새 쪽을 바로 누를 수 있다.
+  function turnPage(to, focus, change = () => {}) {
+    stopLeaf();
+    const from = page;
+    const panel = shadow.querySelector('.panel');
+    const still = !panel || from === to || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const before = still ? null : panel.cloneNode(true);
+    const top = still ? 0 : panel.scrollTop;
+    page = to;
+    openRow = null;
+    openCard = null;
+    sparkle = null;
+    jumpFailed = false;
+    change();
+    render(focus);
+    const now = shadow.querySelector('.panel');
+    now.scrollTop = 0;
+    if (still) return;
+    const box = now.getBoundingClientRect();
+    const base = dock.getBoundingClientRect();
+    const forward = to > from;
+    const moving = forward ? before : now.cloneNode(true);
+    const wrap = h('div', { class: 'leaf', 'aria-hidden': 'true' }, before, !forward && moving, rings());
+    wrap.inert = true;
+    Object.assign(wrap.style, { left: `${box.left - base.left}px`, top: `${box.top - base.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+    dock.append(wrap);
+    leaf = wrap;
+    before.scrollTop = top;
+    const flat = { transform: 'rotateY(0deg)', filter: 'brightness(1)' };
+    const turned = { transform: 'rotateY(-100deg)', filter: 'brightness(.82)' };
+    moving
+      .animate(forward ? [flat, turned] : [turned, flat], { duration: 480, easing: 'cubic-bezier(.45, 0, .35, 1)', fill: 'both' })
+      .finished.then(() => leaf === wrap && stopLeaf(), () => {});
+  }
+  // 특별한 순간은 한 쪽에 다 보이게 한다. 문장이 길거나 창이 낮으면 여백, 글자, 줄 수 순서로 줄인다.
+  function fitScene() {
+    const panel = shadow.querySelector('.view .panel');
+    if (!panel) return;
+    panel.removeAttribute('data-fit');
+    if (!panel.querySelector('.unlocked')) return;
+    for (let i = 1; i <= 4 && panel.scrollHeight > panel.clientHeight + 1; i += 1) panel.setAttribute('data-fit', i);
+  }
+  window.addEventListener('resize', fitScene);
+  document.fonts.addEventListener('loadingdone', fitScene);
+
+  function stopLeaf() {
+    if (leaf) leaf.remove();
+    leaf = null;
+  }
+
   const cardsNow = () => L.summarize(current.record.ledger, { userNameSet: !!current.record.userName }).cards;
 
   // 다시 그려도 움직임이 처음부터 반복되지 않게, 지난 시간만큼 앞당겨 이어 간다.
@@ -275,14 +350,18 @@
     const el = h('span', { class: beat ? `pulse ${beat.kind}` : 'pulse', 'aria-hidden': 'true' }, '♥');
     return beat ? resume(el, beat.start) : el;
   };
-  const heartRow = () =>
+  // 하트를 누르면 심박수 변화와 알림을 함께 끄고 켠다. 기록은 그대로 쌓인다.
+  const heartRow = (record) =>
     h(
       'div',
       { class: 'beat' },
-      heart(),
-      h('span', { class: 'bpm' }, String(beat ? beat.bpm : 72)),
-      h('span', { class: 'meta' }, 'BPM · 가상 심박'),
-      h('button', { class: 'link', 'data-focus': 'effects', onclick: () => enqueue(toggleEffects) }, effects ? '효과 끄기' : '효과 켜기')
+      h(
+        'button',
+        { class: effects ? 'heart-switch' : 'heart-switch off', 'data-focus': 'effects', 'aria-label': effects ? '심박수와 알림 끄기' : '심박수와 알림 켜기', title: `${effects ? '심박수와 알림 끄기' : '심박수와 알림 켜기'} (연출을 위한 가상 심박수예요)`, onclick: () => enqueue(toggleEffects) },
+        heart()
+      ),
+      h('span', { class: 'bpm' }, effects ? String(beat ? beat.bpm : 72) : '--'),
+      h('span', { class: 'meta' }, h('span', { class: 'whose' }, `${shortName(record)}의`), '심박수')
     );
   async function toggleEffects() {
     effects = !effects;
@@ -304,6 +383,7 @@
   function rows(sum) {
     // 시선 돌림은 첫 순간과 장면 연결에만 쓰고 횟수로는 보여 주지 않는다.
     return detect.ACTIONS.filter((a) => a.id !== 'avert').map(({ id, label }) => {
+      if (openRow && openRow !== id) return null;
       const count = sum.counts[id];
       const open = openRow === id;
       const button = h(
@@ -316,6 +396,7 @@
             openRow = open ? null : id;
             jumpFailed = false;
             render();
+            shadow.querySelector('.panel').scrollTop = 0;
           },
         },
         h('span', {}, label),
@@ -326,7 +407,7 @@
       if (count === null) body = h('p', { class: 'empty' }, '첫 메시지를 보내면 제타 프로필의 이름으로 기록해요.');
       else if (!count) body = h('p', { class: 'empty' }, '아직 기록된 순간이 없어요.');
       else body = [jumpHint(), h('ul', {}, sum.evidence[id].slice().reverse().map((e) => h('li', {}, quoteButton(e, `quote-${id}-${e.key}`))))];
-      return [button, h('div', { class: 'evidence' }, body)];
+      return [h('button', { class: 'link', 'data-focus': `row-${id}`, 'aria-expanded': 'true', onclick: () => { openRow = null; render(`row-${id}`); shadow.querySelector('.panel').scrollTop = 0; } }, '← 이전'), h('h3', {}, label), h('div', { class: 'evidence' }, body)];
     });
   }
 
@@ -336,10 +417,9 @@
     return h('select', { class: 'who', 'data-focus': 'who', 'aria-label': '관찰할 상대', onchange: (e) => { const n = e.target.value; enqueue(() => saveCharacter(n)); } }, options);
   }
 
-  // 제타는 첫 메시지를 보내기 전에는 대화창에 내 프로필 이름을 그리지 않는다. 그동안은 최근에 쓴 이름을 보여 주기만 하고
+  // 제타는 첫 메시지를 보내기 전에는 대화창에 내 프로필 이름을 그리지 않는다. 그동안은 최근에 쓴 이름이 있으면 이름 부름을 0회로 보여 주고
   // 기록에는 넣지 않는다. 첫 메시지를 보내면 그 방의 실제 이름으로 바뀐다.
   const nameOf = (record) => record.userName || (record.ledger.turns.length ? '' : lastName);
-  const nameLine = (record) => nameOf(record) && h('p', { class: 'meta my-name' }, `내 이름: ${nameOf(record)}`);
 
   // 다른 기기에서 이어 해서 빠진 대화가 있거나 이름을 나중에 알았을 때만, 기록을 시작한 턴까지 거슬러 읽는다.
   function backfill(record) {
@@ -388,7 +468,7 @@
     render();
   }
 
-  const cut = (title, quotes) => h('div', { class: 'cut' }, h('p', { class: 'cut-title' }, title), quotes);
+  const cut = (title, quotes) => h('div', { class: 'cut' }, h('div', { class: 'polaroid-window' }, quotes), h('p', { class: 'cut-title' }, title));
 
   function detail(card, record) {
     if (!card.link) {
@@ -408,13 +488,14 @@
     return [
       h(
         'article',
-        { class: 'card unlocked' },
+        { class: 'card unlocked', style: sparkle && sparkle.key === card.key ? `--since: ${sparkle.start - Date.now()}ms` : undefined },
         twinkle(),
         twinkle(),
-        h('p', { class: 'meta' }, '✦ 장면 해금'),
+        h('p', { class: 'meta' }, '✦ 특별한 순간'),
+        h('span', { class: 'scene-stamp' }, '♥ 첫 웃음'),
         h('h3', {}, titleOf(card, record)),
-        cut('당신이 웃었다', [mine.quote !== theirs.quote && quoteButton(mine, 'card-quote-mine'), quoteButton(theirs, 'card-quote-before')]),
-        h('p', { class: 'later' }, h('span', { 'aria-hidden': 'true' }, '·'), link.far ? '한참 뒤' : '그 뒤로', h('span', { 'aria-hidden': 'true' }, '·')),
+        cut('내가 웃었다', [mine.quote !== theirs.quote && quoteButton(mine, 'card-quote-mine'), quoteButton(theirs, 'card-quote-before')]),
+        h('p', { class: 'later' }, `${record.ledger.turns.findIndex((t) => t.key === card.key) - record.ledger.turns.findIndex((t) => t.key === link.key)}번의 대화 뒤`),
         cut(`${withSubject(shortName(record))} 웃었다`, quoteButton(laugh, 'card-quote-laugh')),
         jumpHint()
       ),
@@ -433,92 +514,228 @@
       }
       openCard = null;
     }
-    if (!sum.cards.length) return h('p', { class: 'empty' }, '첫 순간이 생기면 여기에 남아요.');
-    const unread = record.unread || [];
-    const dot = (cards) => cards.some((c) => unread.includes(c.key)) && h('i', { class: 'dot', role: 'img', 'aria-label': '새 기록' });
-    const arrow = () => h('span', { class: 'meta', 'aria-hidden': 'true' }, '›');
-    const scenes = sum.cards.filter((c) => c.link);
-    const others = sum.cards.filter((c) => !c.link);
-    if (openScenes && scenes.length) {
-      return [
-        h('button', { class: 'link', 'data-focus': 'scenes-back', onclick: () => { openScenes = false; render('scenes'); shadow.querySelector('[data-focus="scenes"]').scrollIntoView({ block: 'nearest' }); } }, '← 이전'),
-        h('h3', {}, '해금된 장면'),
-        scenes.map((c) =>
-          h(
-            'button',
-            { class: 'row special', 'data-focus': `card-${c.key}`, onclick: () => openLog(c.key) },
-            h('span', {}, h('span', { class: 'meta' }, '✦ 장면 해금'), titleOf(c, record), dot([c])),
-            arrow()
-          )
-        ),
-      ];
+    const row = (c, cls) =>
+      h(
+        'button',
+        { class: cls, 'data-focus': `card-${c.key}`, onclick: () => openLog(c.key) },
+        h('span', {}, titleOf(c, record), isUnread(c) && h('i', { class: 'dot', role: 'img', 'aria-label': '새 기록' })),
+        h('span', { class: 'meta', 'aria-hidden': 'true' }, '›')
+      );
+    if (page === 2) {
+      const scenes = scenesOf(sum.cards);
+      if (!scenes.length) return h('p', { class: 'empty' }, '지나간 장면과 이어지는 순간이 오면 여기에 붙여 둘게요.');
+      if (scenes.length === 1) return detail(scenes[0], record);
+      return scenes.map((c) => row(c, 'row special'));
     }
-    openScenes = false;
-    return [
-      scenes.length > 0 &&
-        h(
-          'button',
-          { class: 'row special scenes', 'data-focus': 'scenes', onclick: () => { openScenes = true; render('scenes-back'); shadow.querySelector('.panel').scrollTop = 0; } },
-          h('span', {}, '✦ 해금된 장면', dot(scenes)),
-          h('span', { class: 'meta' }, `${scenes.length}개 ›`)
-        ),
-      others.length > 0 &&
-        h(
-          'div',
-          { class: 'logs' },
-          others.map((c) => h('button', { class: 'row', 'data-focus': `card-${c.key}`, onclick: () => openLog(c.key) }, h('span', {}, titleOf(c, record), dot([c])), arrow()))
-        ),
-    ];
+    const others = sum.cards.filter((c) => !c.link);
+    if (!others.length) return h('p', { class: 'empty' }, '첫 순간이 생기면 여기에 남아요.');
+    return h('div', { class: 'logs' }, others.map((c) => row(c, 'row')));
   }
+
+  // 색인 탭으로 어느 쪽이든 한 번에 간다. 아래의 넘기기는 옆 쪽으로만 간다.
+  const tabs = () => {
+    const cards = cardsNow();
+    const news = [false, cards.some((c) => !c.link && isUnread(c)), cards.some((c) => c.link && isUnread(c))];
+    return h('nav', { class: 'tabs', 'aria-label': '다이어리 쪽' }, PAGES.map((p, i) =>
+      h('button', { class: `tab tab-${i}`, 'data-focus': `tab-${i}`, 'aria-current': page === i ? 'page' : undefined, 'aria-label': news[i] ? `${p.name}, 새 기록 있음` : p.name, onclick: () => goPage(i, `tab-${i}`) },
+        p.name, news[i] && h('i', { class: 'dot' }))));
+  };
+  const pager = () =>
+    h('div', { class: 'pager' },
+      page > 0 ? h('button', { class: 'link', 'data-focus': 'prev', onclick: () => goPage(page - 1, page > 1 ? 'prev' : 'next') }, h('i', { 'aria-hidden': 'true' }, '‹'), ` ${PAGES[page - 1].name}`) : h('span', {}),
+      page < 2 && h('button', { class: 'link', 'data-focus': 'next', onclick: () => goPage(page + 1, page < 1 ? 'next' : 'prev') }, `${PAGES[page + 1].name} `, h('i', { 'aria-hidden': 'true' }, '›')));
 
   // 답을 지워 카드가 사라졌으면 점도 남기지 않는다.
   const hasNews = () => !!current && (current.record.unread || []).length > 0 && cardsNow().some((c) => current.record.unread.includes(c.key));
 
-  function toggle() {
-    collapsed = !collapsed;
-    render(collapsed ? 'open' : 'close');
+  // 펼친 다이어리의 두께. 종이 묶음의 옆면과 아랫면, 그 뒤의 가죽 표지를 따로 그린다.
+  const tome = () => h('div', { class: 'tome', 'aria-hidden': 'true' }, h('i', { class: 'tome-cover' }), h('i', { class: 'tome-side' }), h('i', { class: 'tome-foot' }));
+  const svg = (tag, attrs, ...children) => {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    el.append(...children);
+    return el;
+  };
+  // 고리 하나를 무늬로 만들어 패널 높이만큼 반복한다. x=11이 종이의 왼쪽 끝이다.
+  const rings = () => {
+    const line = (d, stroke, width) => svg('path', { d, stroke, 'stroke-width': width, fill: 'none', 'stroke-linecap': 'round' });
+    const front = 'M27 14 C21 8 5 7.5 3 15';
+    return svg('svg', { class: 'rings', width: '36', height: '100%', 'aria-hidden': 'true' },
+      svg('defs', {},
+        svg('linearGradient', { id: 'sj-metal', gradientUnits: 'userSpaceOnUse', x1: '2', y1: '0', x2: '28', y2: '0' },
+          svg('stop', { offset: '0', 'stop-color': '#9d8f8c' }), svg('stop', { offset: '.35', 'stop-color': '#eee7e3' }), svg('stop', { offset: '1', 'stop-color': '#a99a96' })),
+        svg('pattern', { id: 'sj-ring', width: '36', height: '34', patternUnits: 'userSpaceOnUse' },
+          line('M13 17.5 C18 14 23 15 27 18.5', '#5b40301f', '5'),
+          line('M13 16.5 C18 13 23 14 27 17', '#5b403033', '2.6'),
+          svg('ellipse', { cx: '27', cy: '15.2', rx: '4', ry: '3.6', fill: '#fffaf0' }),
+          svg('ellipse', { cx: '27', cy: '14.4', rx: '3.7', ry: '3.4', fill: '#4f3a34' }),
+          line('M3 15 C3 20.5 7 23.5 12 23.5', '#5d504d', '3'),
+          line('M3.2 15.5 C3.6 20 7.2 22.8 12 22.9', '#8b7d79', '1.4'),
+          line(front, '#5d504d', '4.6'),
+          line(front, 'url(#sj-metal)', '3.2'),
+          line('M22 10.6 C16 8 7.5 8.4 4.6 12.2', '#ffffffd9', '1'))),
+      svg('rect', { width: '36', height: '100%', fill: 'url(#sj-ring)' }));
+  };
+
+  // 접힌 다이어리와 전환용 표지는 같은 그림을 쓴다. 치수가 너비에 비례하므로 크기만 바꾸면 그대로 이어진다.
+  const book = () =>
+    h('span', { class: 'book', 'aria-hidden': 'true' },
+      h('span', { class: 'book-tabs' }, h('i'), h('i'), h('i')),
+      h('span', { class: 'book-block' }),
+      h('span', { class: 'book-cover' },
+        h('span', { class: 'book-title' }, '러브로그'),
+        h('span', { class: 'book-line' }, heart())),
+      h('span', { class: 'book-strap' }, h('span', { class: 'book-button' })));
+  const BOOK = { width: 62, height: 82, right: 12, bottom: 12, tilt: 'rotate(8deg)' };
+
+  function stopBookMotion() {
+    motionRun += 1;
+    const running = folding || [];
+    folding = null;
+    running.forEach((a) => a.cancel());
+    if (bookLayer) bookLayer.remove();
+    bookLayer = null;
+    view.removeAttribute('data-hidden');
+    view.removeAttribute('data-transition');
   }
 
-  let logsTop = 0;
+  async function toggle() {
+    if (folding) return;
+    stopLeaf();
+    revealStart = Date.now();
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      collapsed = !collapsed;
+      render(collapsed ? 'open' : 'close');
+      return;
+    }
+    const opening = collapsed;
+    const run = ++motionRun;
+    folding = [];
+    const animate = async (element, frames, duration, extra = {}) => {
+      if (run !== motionRun) throw new DOMException('', 'AbortError');
+      const animation = element.animate(frames, { duration, easing: 'cubic-bezier(.3, 0, .2, 1)', fill: 'both', ...extra });
+      folding.push(animation);
+      await animation.finished;
+      if (run !== motionRun) throw new DOMException('', 'AbortError');
+    };
+    const px = (o, lift = 0, tilt = 'rotate(0deg)') => ({
+      width: `${o.width}px`, height: `${o.height}px`, right: `${o.right}px`, bottom: `${o.bottom}px`, transform: `translateY(${lift}px) ${tilt}`,
+    });
+    const small = px(BOOK, 0, BOOK.tilt);
+    const panelBox = () => {
+      const box = shadow.querySelector('.panel').getBoundingClientRect();
+      const base = dock.getBoundingClientRect();
+      return { width: box.width, height: box.height, right: base.right - box.right, bottom: base.bottom - box.bottom };
+    };
+    view.setAttribute('data-transition', 'book');
+    revealStart -= 1000;
+    try {
+      bookLayer = h('div', { class: 'book-motion', 'aria-hidden': 'true' }, book());
+      const [marks, block, cover, strap, button] = ['tabs', 'block', 'cover', 'strap', 'button'].map((n) => bookLayer.querySelector(`.book-${n}`));
+      if (opening) {
+        // 단추를 풀고, 커지면서 표지가 왼쪽으로 열린다. 표지 밑에는 접기 직전에 보던 쪽이 같은 크기로 함께 커진다.
+        Object.assign(bookLayer.style, small);
+        dock.append(bookLayer);
+        view.setAttribute('data-hidden', '');
+        collapsed = false;
+        render('close');
+        const box = panelBox();
+        const full = px(box);
+        const dx = box.right + box.width / 2 - BOOK.right - BOOK.width / 2;
+        const dy = box.bottom + box.height / 2 - BOOK.bottom - BOOK.height / 2;
+        const inside = `translate(${dx}px, ${dy}px) ${BOOK.tilt} scale(${BOOK.width / box.width}, ${BOOK.height / box.height})`;
+        await animate(button, [{ transform: 'scale(1)' }, { transform: 'scale(.75)', offset: 0.4 }, { transform: 'scale(1.15)' }], 130);
+        await animate(strap, [{ transform: 'rotateY(0deg)', opacity: 1 }, { opacity: 1, offset: 0.7 }, { transform: 'rotateY(150deg)', opacity: 0 }], 200);
+        view.removeAttribute('data-hidden');
+        await Promise.all([
+          animate(bookLayer, [small, full], 400),
+          animate(view, [{ transform: inside }, { transform: 'translate(0px, 0px) rotate(0deg) scale(1, 1)' }], 400),
+          animate(block, [{ opacity: 1 }, { opacity: 0 }], 90, { delay: 110 }),
+          animate(marks, [{ opacity: 1 }, { opacity: 0 }], 90, { delay: 110 }),
+          animate(cover, [{ transform: 'rotateY(0deg)' }, { transform: 'rotateY(-105deg)' }], 680, { delay: 160, easing: 'cubic-bezier(.45, 0, .4, 1)' }),
+        ]);
+      } else {
+        // 왼쪽에서 표지가 덮이고, 단추가 채워진 다음, 작아진 다이어리가 아래로 떨어진다.
+        const full = px(panelBox());
+        const lift = -Math.min(170, Math.max(60, panelBox().height * 0.28));
+        Object.assign(bookLayer.style, full);
+        for (const e of [marks, block, strap]) e.style.opacity = '0';
+        dock.append(bookLayer);
+        await animate(cover, [{ transform: 'rotateY(-105deg)' }, { transform: 'rotateY(0deg)' }], 420, { easing: 'cubic-bezier(.5, 0, .35, 1)' });
+        marks.style.opacity = block.style.opacity = '1';
+        view.setAttribute('data-hidden', '');
+        await animate(strap, [{ transform: 'rotateY(150deg)', opacity: 0 }, { opacity: 1, offset: 0.3 }, { transform: 'rotateY(0deg)', opacity: 1 }], 240, { easing: 'cubic-bezier(.5, 0, .7, 1)' });
+        await animate(button, [{ transform: 'scale(1.2)' }, { transform: 'scale(.75)', offset: 0.45 }, { transform: 'scale(1)' }], 170);
+        await animate(bookLayer, [full, px(BOOK, lift, 'rotate(-4deg)')], 280);
+        await animate(bookLayer, [
+          { transform: `translateY(${lift}px) rotate(-4deg)`, easing: 'cubic-bezier(.5, 0, .9, .6)' },
+          { transform: 'translateY(0) rotate(10deg)', offset: 0.6, easing: 'ease-out' },
+          { transform: 'translateY(-9px) rotate(6deg)', offset: 0.8, easing: 'ease-in' },
+          { transform: `translateY(0) ${BOOK.tilt}` },
+        ], 480);
+        collapsed = true;
+        render('open');
+      }
+    } catch (error) {
+      if (run === motionRun && error.name !== 'AbortError') {
+        console.warn('[러브로그] 다이어리 전환을 마치지 못했어요.', error);
+        collapsed = !opening;
+        render(collapsed ? 'open' : 'close');
+      }
+    } finally {
+      if (run === motionRun) stopBookMotion();
+    }
+  }
+
+  let leaf = null; // 넘어가는 종이
+  let folding = null; // 전환 중인 애니메이션
+  let bookLayer = null;
+  let motionRun = 0;
+  let revealStart = Date.now();
   function render(focus) {
+    view.setAttribute('data-effects', 'on');
+    view.style.setProperty('--reveal-since', `${revealStart - Date.now()}ms`);
     const active = focus || (shadow.activeElement && shadow.activeElement.getAttribute('data-focus'));
     const scroller = shadow.querySelector('.panel');
     const top = scroller ? scroller.scrollTop : 0;
-    const logs = shadow.querySelector('.logs');
-    if (logs) logsTop = logs.scrollTop;
 
     if (collapsed) {
       view.replaceChildren(h(
           'button',
-          { class: 'heart', 'data-focus': 'open', 'aria-label': hasNews() ? '심증 패널 열기, 새 기록 있음' : '심증 패널 열기', onclick: toggle },
-          heart(),
+          { class: 'heart', 'data-focus': 'open', 'aria-label': hasNews() ? '러브로그 패널 열기, 새 기록 있음' : '러브로그 패널 열기', onclick: toggle },
+          book(),
           hasNews() && h('i', { class: 'dot' })
         ));
     } else {
       const head = h(
         'header',
         {},
-        h('div', {}, h('h1', {}, '심증'), current ? who(current.record) : h('p', { class: 'who' }, '관찰 대기 중')),
-        h('button', { class: 'fold', 'data-focus': 'close', 'aria-label': '심증 패널 접기', onclick: toggle }, '접기')
+        h('h1', {}, '러브로그'),
+        h('button', { class: 'fold', 'data-focus': 'close', 'aria-label': '러브로그 패널 접기', onclick: toggle }, '접기')
       );
       let body;
       if (stale) body = h('p', { class: 'empty' }, '확장이 업데이트됐어요. 이 페이지를 새로고침해 주세요.');
       else if (!current) body = h('p', { class: 'empty' }, '채팅방을 열면 기록을 시작해요.');
       else {
         const sum = L.summarize(current.record.ledger, { userNameSet: !!nameOf(current.record) });
-        const entries = log(sum, current.record);
-        // 해금된 장면을 보는 동안에는 관찰 기록을 숨기고 그 장면에만 집중한다.
+        const entries = page > 0 && log(sum, current.record);
+        const focused = !!(openRow || openCard);
+        const solo = page === 2 && !openCard && scenesOf(sum.cards).length === 1;
         body = [
-          heartRow(),
-          !openScenes && h('section', {}, h('h2', {}, '관찰 기록'), h('p', { class: 'meta' }, since(current.record)), backfill(current.record), rows(sum), nameLine(current.record)),
-          h('section', {}, !openScenes && h('h2', {}, '러브로그'), entries),
+          h('div', { class: 'identity' }, who(current.record), page < 2 && heartRow(current.record)),
+          page === 0 && !focused && h('p', { class: 'meta started' }, since(current.record)),
+          page === 0 && !focused && backfill(current.record),
+          page === 0 && (openRow
+            ? h('section', { class: 'evidence-page' }, rows(sum))
+            : h('section', { class: 'observation' }, h('h2', { class: 'section-label' }, PAGES[0].name), h('div', { class: 'counter-grid' }, rows(sum)))),
+          page > 0 && h('section', { class: openCard || solo ? 'detail-page' : `timeline page-${page}` }, !openCard && !solo && h('h2', {}, PAGES[page].name), entries),
+          !focused && !away && pager(),
           away && h('div', { class: 'bottom' }, h('button', { class: 'save', 'data-focus': 'to-bottom', onclick: () => post('sj:bottom') }, '최신 대화로 돌아가기 ↓')),
         ];
       }
-      view.replaceChildren(h('aside', { class: 'panel', 'aria-label': '심증 관찰일지' }, head, body));
+      view.replaceChildren(...[tome(), h('aside', { class: 'panel', 'aria-label': '러브로그 다이어리' }, head, body), current && !stale && tabs(), rings()].filter(Boolean));
+      fitScene();
       shadow.querySelector('.panel').scrollTop = top;
-      const list = shadow.querySelector('.logs');
-      if (list) list.scrollTop = logsTop;
     }
     if (active) {
       const el = shadow.querySelector(`[data-focus="${active}"]`);

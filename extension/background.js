@@ -9,5 +9,5 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
   }
 });
 
-// 도구 모음의 심증 아이콘을 누르면 가상 인물로 만든 시연을 새 탭에 연다.
+// 도구 모음의 러브로그 아이콘을 누르면 가상 인물로 만든 시연을 새 탭에 연다.
 chrome.action.onClicked.addListener(() => chrome.tabs.create({ url: chrome.runtime.getURL('demo/demo.html') }));
