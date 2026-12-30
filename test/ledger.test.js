@@ -63,3 +63,13 @@ test('이어지지 않는 구간은 빠진 대화로 표시하고, 이어지면 
   assert.equal(keys(joined), 'abcdefgh');
   assert.equal(summarize(joined).gap, false);
 });
+test('같은 방에서 대화를 처음부터 다시 시작하면 이전 기록을 비운다', () => {
+  const old = build([[T('a', ['laugh']), T('b')], { tailKnown: true, now: 1 }]);
+  const again = merge(old, [T('x')], { tailKnown: true, whole: true, now: 9 }).ledger;
+  assert.equal(keys(again), 'x');
+  assert.equal(again.startedAt, 9);
+  assert.equal(summarize(again).gap, false);
+  // 겹치는 턴이 있거나 방 전체가 보이지 않으면 지우지 않는다.
+  assert.equal(keys(merge(old, [T('b'), T('c')], { tailKnown: true, whole: true }).ledger), 'abc');
+  assert.equal(keys(merge(old, [T('x')], { tailKnown: true }).ledger), 'abx');
+});

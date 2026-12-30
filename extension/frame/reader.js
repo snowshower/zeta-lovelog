@@ -11,6 +11,9 @@
 
   const ITEM = '[role="log"] [data-index][data-key]';
 
+  // 제타가 한 번에 불러오는 양보다 충분히 작은 값. 목록 맨 앞 안내 항목은 위에 대화가 더 있어도 그려지므로 근거로 쓰지 않는다.
+  const WHOLE_MAX = 10;
+
   // em은 기울임 지문, 나머지는 대사. 문단과 줄바꿈은 문장 경계로 남긴다.
   function segments(el) {
     const out = [];
@@ -58,7 +61,7 @@
       const name = label && !label.hasAttribute('aria-hidden') ? label.textContent.trim() : '';
       if (inItem && row.classList.contains('ml-auto')) {
         userName = name || userName;
-        blocks.push({ side: 'user' });
+        blocks.push({ side: 'user', text: segments(chat) });
       } else if (inItem) {
         for (const s of segments(chat)) blocks.push({ side: 'character', name, ...s });
       } else {
@@ -73,6 +76,7 @@
       live: [...item.querySelectorAll('[data-live-reply], [data-testid="message-loading"], textarea')].some((el) => onStage(el, box)),
       isUser: blocks.length > 0 && blocks.every((b) => b.side === 'user'),
       userName,
+      mine: blocks.filter((b) => b.side === 'user').flatMap((b) => b.text),
       blocks: blocks.filter((b) => b.side !== 'user'),
     };
   }
@@ -107,7 +111,7 @@
         userName = it.userName || userName;
         if (turn) turn.complete = !turn.live;
         // 아직 저장되지 않은 입력은 새로고침 후에도 남는 키가 없으므로 확정될 때까지 기다린다.
-        turn = it.key.startsWith('message-') ? { key: it.key, live: false, complete: false, blocks: [] } : null;
+        turn = it.key.startsWith('message-') ? { key: it.key, live: false, complete: false, user: it.mine, blocks: [] } : null;
         if (turn) turns.push(turn);
         continue;
       }
@@ -120,11 +124,13 @@
     const busy = items.some((it) => it.live || it.key === 'pending-user-message');
     if (turn) turn.complete = atTail && !turn.live && turn.blocks.length > 0;
     return {
-      turns: turns.map(({ key, complete, blocks }) => ({ key, complete, blocks })),
+      turns: turns.map(({ key, complete, user, blocks }) => ({ key, complete, user, blocks })),
       speakers,
       userName,
       busy,
       tailKnown: atTail && !busy,
+      // 불러온 목록의 처음부터 끝까지 다 보이고 아주 짧으면, 위에 더 불러올 대화가 없는 갓 시작한 방이다.
+      whole: atTail && !busy && items[0].index === 0 && items.length <= WHOLE_MAX,
     };
   }
 

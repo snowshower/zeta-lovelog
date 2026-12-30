@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
   "name": "심증",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "제타 대화에서 상대가 보인 사소한 반응을 모으는 관찰일지",
   "minimum_chrome_version": "111",
   "permissions": ["storage"],
+  "action": { "default_title": "심증 시연 열기" },
   "background": { "service_worker": "background.js" },
   "content_scripts": [
     {

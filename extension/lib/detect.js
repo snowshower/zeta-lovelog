@@ -1,5 +1,6 @@
 // 행동 5종 규칙 감지. DOM과 저장소를 모르는 순수 함수만 둔다.
-// 입력 턴: { blocks: [{ kind: 'speech' | 'action' | 'narration', text }] } (사용자 블록은 넣지 않는다)
+// 입력 턴: { user: [{ kind, text }], blocks: [{ kind: 'speech' | 'action' | 'narration', text }] }
+// 사용자가 쓴 글(user)은 내 웃음을 찾을 때만 쓰고 횟수로 세지 않는다.
 // 모호하면 세지 않는다. 결과의 각 항목은 원문 근거 구절을 함께 가진다.
 (function (root) {
   'use strict';
@@ -40,7 +41,9 @@
 
   function markUser(text, alias) {
     if (!alias || hasLetters(alias)) return text;
-    return text.replace(new RegExp(`(^|\\s)${esc(alias)}(?=(?:의|에게|한테|을|를|이|가|은|는|과|와|도)?\\s)`, 'g'), `$1${MARK}`);
+    return text.replace(new RegExp(`(^|\\s)${esc(alias)}(?=(?:의|에게|한테|을|를|이|가|은|는|과|와|도)?\\s)`, 'g'), `$1${MARK}`)
+      // '. 이 웃었다'처럼 조사가 떨어져 적히기도 한다.
+      .replace(new RegExp(`${MARK}\\s(?=(?:의|에게|을|를|이|가|은|는)\\s)`, 'g'), MARK);
   }
 
   function sentences(text) {
@@ -56,7 +59,7 @@
 
   const PATTERNS = {
     laugh:
-      /웃(?:었|으며|으면서|으시|더니|고|다가|어|으|는(?!\s*(?:얼굴|모습|표정|건|것|걸|게|사진)))|(?:웃음|미소)(?:을|를|이|가)?\s*(?:[가-힣]+\s)?(?:터|짓|지으|지었|흘리|흘렸|흘린|띠|띤|띄|머금|번지|번진|번졌|새어|나왔|나온|걸리|걸린|스치|스친|떠오)|코웃음|피식|키득|킥킥|큭큭|입꼬리(?:가|를)?[^,.]{0,10}(?:올라|올리|올렸|휘어)/g,
+      /웃(?:자(?![고는])|었|으며|으면서|으시|더니|고|다가|어|으|는(?!\s*(?:얼굴|모습|표정|건|것|걸|게|사진)))|(?:웃음|미소)(?:을|를|이|가)?\s*(?:[가-힣]+\s)?(?:터|짓|지으|지었|흘리|흘렸|흘린|띠|띤|띄|머금|번지|번진|번졌|새어|나왔|나온|걸리|걸린|스치|스친|떠오)|코웃음|피식|키득|킥킥|큭큭|입꼬리(?:가|를)?[^,.]{0,10}(?:올라|올리|올렸|휘어)/g,
     blush:
       /(?:얼굴|볼|뺨|양볼|두 볼|귀|귓불|귓볼|귓가|귓바퀴|목덜미|콧등)[^,.]{0,16}?(?:붉|빨개|빨갛|빨갰|발개|발그레|발갛|달아오|달아올|홍조|상기|물들)|홍조(?:가|를)/g,
     avert:
@@ -84,21 +87,23 @@
     return /(?:어제|예전|지난번|지난주|작년|그때|옛날|어릴 적|언젠가|만약|상상)/.test(sentence.slice(0, start));
   }
 
-  function makeContext(opts) {
+  function makeContext(opts, mine) {
+    const userWords = mine ? [MARK, '나', '내', '저', '제'] : USER_WORDS;
+    const pronouns = mine ? ['그녀', '그', '그 애', '그애', '당신', '너', '네', '니'] : PRONOUNS;
     const chars = nameForms(opts.characterName);
     const users = hasLetters(opts.userName) ? nameForms(opts.userName) : opts.userName ? [MARK] : [];
     // 대화 속 호칭으로 표시되는 이름. 부름 판정에는 쓰지 않고 대상과 주체를 가릴 때만 쓴다.
     const aliases = [...users, ...(hasLetters(opts.userAlias) ? nameForms(opts.userAlias) : [])];
     const subject = new RegExp(
-      `(?:^|[\\s,'"“”‘’(*])(${alt([...chars, ...aliases, ...USER_WORDS, ...PRONOUNS, ...OTHERS])})(?:이?(?:이|가|은|는|도|께서)(?=[\\s,])|(?:이|가)?의(?=\\s)|(?=\\s(?:얼굴|볼|뺨|귀|귓|눈|시선|입꼬리|목덜미)))`,
+      `(?:^|[\\s,'"“”‘’(*])(${alt([...chars, ...aliases, ...userWords, ...pronouns, ...OTHERS])})(?:이?(?:이|가|은|는|도|께서)(?=[\\s,])|(?:이|가)?의(?=\\s)|(?=\\s(?:얼굴|볼|뺨|귀|귓|눈|시선|입꼬리|목덜미)))`,
       'g'
     );
     const kindOf = (w) => {
-      if (chars.includes(w) || PRONOUNS.includes(w)) return 'character';
-      if (aliases.includes(w) || USER_WORDS.includes(w)) return 'user';
+      if (chars.includes(w) || pronouns.includes(w)) return 'character';
+      if (aliases.includes(w) || userWords.includes(w)) return 'user';
       return 'other';
     };
-    const me = alt([...aliases, ...USER_WORDS]);
+    const me = alt([...aliases, ...userWords]);
     // '그 웃음을 본다', '.을 문득 본다'처럼 목적어가 나일 때만 흔한 동사 '보다'를 바라봄으로 인정한다.
     const seen = '(?:얼굴|눈|눈동자|옆얼굴|표정|모습|뒷모습|반응|미소|웃음)';
     const look = new RegExp(
@@ -136,7 +141,7 @@
   function towardMe(ctx, action, sentence, start, end) {
     const before = sentence.slice(0, start);
     const meObject = new RegExp(
-      `(?:^|[\\s,'"“”‘’(*])(?:${ctx.me})(?:를|을|에게|한테|와|과|랑|(?:의)?\\s*(?:쪽|얼굴|눈|눈동자|옆얼굴|표정|모습|뒷모습|손)[^\\s,.]{0,3}|(?:이|가)\\s[^,.]{0,12}(?:는|은|던|한|린|난)\\s*(?:모습|얼굴|표정|쪽)(?:을|를|으로))`
+      `(?:^|[\\s,'"“”‘’(*])(?:${ctx.me})(?:를|을|에게|한테|와|과|랑|(?:의)?\\s*(?:웃는\\s)?(?:쪽|얼굴|눈|눈동자|옆얼굴|표정|모습|뒷모습|손)[^\\s,.]{0,3}|(?:이|가)\\s[^,.]{0,12}(?:는|은|던|한|린|난)\\s*(?:모습|얼굴|표정|쪽)(?:을|를|으로))`
     );
     if (action === 'laugh') {
       if (/비웃/.test(sentence.slice(Math.max(0, start - 1), end))) return false;
@@ -186,47 +191,109 @@
     return null;
   }
 
+  // 문장 안에서 상대가 한 행동만 골라 위치와 함께 돌려준다.
+  function matchesIn(ctx, action, s, carried) {
+    const looks = action === 'gaze' ? [...s.matchAll(ctx.look)] : [];
+    return [...looks, ...s.matchAll(PATTERNS[action])].filter((m) => {
+      const start = m.index;
+      const end = start + m[0].length;
+      if (negated(s, start, end) || unreal(s, start, end)) return false;
+      if (actorAt(ctx, s, start, carried) !== 'character') return false;
+      return looks.includes(m) || towardMe(ctx, action, s, start, end);
+    });
+  }
+
+  // 상대의 지문과 내레이션에 적힌 '당신이 웃자', '당신의 웃는 얼굴을' 같은 내 웃음.
+  function myLaughs(ctx, s, carried) {
+    if (/떠올|기억|기다|상상|그리워/.test(s)) return [];
+    const noun = new RegExp(
+      `(?:^|[\\s,'"“”‘’(*])(?:${ctx.me})(?:의|이|가)?\\s(?:(?![가-힣]*에\\s)[가-힣]+\\s)?(?:웃음|미소|웃는\\s(?:얼굴|모습|표정))(?:을|를|에|이|가)|웃는\\s(?:${ctx.me})(?:을|를)`,
+      'g'
+    );
+    const verbs = [...s.matchAll(PATTERNS.laugh)].filter((m) => actorAt(ctx, s, m.index, carried) === 'user');
+    return [...verbs, ...s.matchAll(noun)].filter((m) => !negated(s, m.index, m.index + m[0].length) && !unreal(s, m.index, m.index + m[0].length));
+  }
+
+  // 내가 직접 쓴 지문. 여기서는 '나'가 나이고 '너'와 '당신'은 상대다. 대사에 적힌 웃음소리는 세지 않는다.
+  function laughInMyText(turn, opts) {
+    const mine = makeContext(opts, true);
+    for (const block of turn.user || []) {
+      const parts = block.kind === 'action' ? [block.text] : [...block.text.matchAll(/\(([^)]+)\)/g)].map((m) => m[1]);
+      for (const s of parts.flatMap((t) => sentences(markUser(t, opts.userAlias)))) {
+        if (myLaughs(mine, s, 'user').length) return { quote: clip(s, opts.userAlias), kind: 'action', mine: true };
+      }
+    }
+    return null;
+  }
+
+  // '내가 웃음 → 상대가 나를 봄 → 시선을 돌림'이 한 턴 안에서 이 순서로 나왔을 때만 장면으로 남긴다.
+  function findScene(ctx, turn, opts, eachSentence) {
+    let laugh = laughInMyText(turn, opts);
+    let gazed = false;
+    let scene = null;
+    eachSentence((s, carried, kind) => {
+      if (scene) return;
+      const quote = clip(s, opts.userAlias);
+      const events = [
+        ...myLaughs(ctx, s, carried).map((m) => [m.index, 'laugh']),
+        ...matchesIn(ctx, 'gaze', s, carried).map((m) => [m.index, 'gaze']),
+        ...matchesIn(ctx, 'avert', s, carried).map((m) => [m.index, 'avert']),
+      ].sort((a, b) => a[0] - b[0]);
+      for (const [, type] of events) {
+        if (type === 'laugh') laugh = laugh || { quote, kind };
+        else if (type === 'gaze') gazed = gazed || !!laugh;
+        else if (gazed) {
+          scene = { laugh, quote, kind };
+          return;
+        }
+      }
+    });
+    return scene;
+  }
+
+  // 위협이나 뚜렷한 거절이 있는 턴은 기록만 하고 설레는 연출을 하지 않는다.
+  const TENSE = /협박|죽여|죽일|때리|때렸|피투성이|겁에 질|비명|하지 ?마[.!세요]|싫어(?!하)|싫다고|그만해|꺼져|만지지 마|손대지 마|소름|혐오|경멸/;
+
   function detectTurn(turn, opts) {
     const ctx = makeContext(opts || {});
     const hits = {};
     // 내 이름이 없으면 0회가 아니라 '판정하지 않음'이다.
     const nameKnown = ctx.users.length > 0;
-    let narrationSubject = null;
     // 조연의 말풍선은 관찰 대상이 아니다.
     const observed = (b) => !b.speaker || !opts.characterName || nameForms(b.speaker).some((n) => ctx.chars.includes(n));
 
-    for (const block of turn.blocks || []) {
-      if (block.kind === 'speech') {
-        if (!observed(block)) continue;
-        const quote = !hits.name && findNameCall(ctx, block.text, opts.userAlias || opts.userName);
-        if (quote) hits.name = { quote, kind: block.kind };
-        continue;
-      }
-      // 상대 말풍선 속 지문의 생략된 주어는 상대다. 독립 내레이션은 주어가 나올 때까지 보류한다.
-      let carried = block.kind === 'action' && observed(block) ? 'character' : narrationSubject;
-      for (const s of sentences(markUser(block.text, opts.userAlias))) {
-        for (const action of ['laugh', 'blush', 'avert', 'gaze']) {
-          if (hits[action]) continue;
-          const matches = [...s.matchAll(PATTERNS[action])];
-          const looks = action === 'gaze' ? [...s.matchAll(ctx.look)] : [];
-          for (const m of [...looks, ...matches]) {
-            const start = m.index;
-            const end = start + m[0].length;
-            if (negated(s, start, end) || unreal(s, start, end)) continue;
-            if (actorAt(ctx, s, start, carried) !== 'character') continue;
-            if (!looks.includes(m) && !towardMe(ctx, action, s, start, end)) continue;
-            hits[action] = { quote: clip(s, opts.userAlias), kind: block.kind };
-            break;
-          }
+    const walk = (visit) => {
+      let narrationSubject = null;
+      for (const block of turn.blocks || []) {
+        if (block.kind === 'speech') continue;
+        // 상대 말풍선 속 지문의 생략된 주어는 상대다. 독립 내레이션은 주어가 나올 때까지 보류한다.
+        let carried = block.kind === 'action' && observed(block) ? 'character' : narrationSubject;
+        for (const s of sentences(markUser(block.text, opts.userAlias))) {
+          visit(s, carried, block.kind);
+          carried = lastSubject(ctx, s, carried);
         }
-        carried = lastSubject(ctx, s, carried);
+        if (block.kind === 'narration') narrationSubject = carried;
       }
-      if (block.kind === 'narration') narrationSubject = carried;
+    };
+
+    for (const block of turn.blocks || []) {
+      if (block.kind !== 'speech' || !observed(block) || hits.name) continue;
+      const quote = findNameCall(ctx, block.text, opts.userAlias || opts.userName);
+      if (quote) hits.name = { quote, kind: block.kind };
     }
-    return { hits, nameKnown };
+    walk((s, carried, kind) => {
+      for (const action of ['laugh', 'blush', 'avert', 'gaze']) {
+        if (!hits[action] && matchesIn(ctx, action, s, carried).length) hits[action] = { quote: clip(s, opts.userAlias), kind };
+      }
+    });
+    const out = { hits, nameKnown };
+    const scene = hits.gaze && hits.avert && findScene(ctx, turn, opts, walk);
+    if (scene) out.scene = scene;
+    if (TENSE.test((turn.blocks || []).map((b) => b.text).join(' '))) out.tense = true;
+    return out;
   }
 
-  const api = { ACTIONS, detectTurn, hasLetters, sentences };
+  const api = { ACTIONS, detectTurn, hasLetters, nameForms, sentences };
   root.SJ = Object.assign(root.SJ || {}, { detect: api });
   if (typeof module !== 'undefined') module.exports = api;
 })(globalThis);

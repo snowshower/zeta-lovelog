@@ -1,12 +1,16 @@
 // 채팅 프레임의 변화를 지켜보다가, 잠잠해지면 보이는 턴을 상위 패널로 보낸다.
 (function () {
   'use strict';
-  const QUIET_MS = 700;
+  // 시연 화면은 같은 코드를 쓰되 메시지 통로만 바꿔 끼운다.
+  const chrome = globalThis.SJ.bridge || globalThis.chrome;
+  const QUIET_MS = chrome.quietMs || 700;
   const runId = new URLSearchParams(location.hash.slice(1)).get('run') || '';
   if (window.top === window || !runId) return;
 
   let timer = 0;
   let last = '';
+  let answering = false; // 답이 만들어지는 것을 이 접속에서 봤다. 새로 받은 답과 지난 기록을 구분한다.
+  let peeked = 0;
   let scan = null; // 지난 대화를 훑는 중이면 { stop, byUser }
 
   function stop() {
@@ -20,10 +24,13 @@
     if (!chrome.runtime || !chrome.runtime.id) return stop();
     const snapshot = globalThis.SJ.reader.read(document);
     if (!snapshot) return;
+    if (snapshot.busy) answering = true;
+    const fresh = answering && snapshot.tailKnown;
+    if (fresh) answering = false;
     const text = JSON.stringify(snapshot);
-    if (!force && text === last) return;
+    if (!force && !fresh && text === last) return;
     last = text;
-    chrome.runtime.sendMessage({ type: 'sj:snapshot', snapshot: { ...snapshot, runId } }).catch(() => {});
+    chrome.runtime.sendMessage({ type: 'sj:snapshot', snapshot: { ...snapshot, fresh, runId } }).catch(() => {});
   }
 
   const report = (state) => {
@@ -131,14 +138,14 @@
   }
 
   // 턴 안에서 근거 문장의 위치를 찾는다. 답을 다시 생성해 문장이 없어졌으면 그 턴의 첫 답으로 가고 강조하지 않는다.
-  function findQuote(key, quote) {
+  function findQuote(key, quote, mine) {
     const list = items();
     const from = list.findIndex((n) => n.dataset.key === key);
     if (from < 0) return null;
     const needle = squash(quote.replace(/…$/, ''));
     const box = list[from].closest('[role="log"]').getBoundingClientRect();
-    const chats = [];
-    for (let i = from + 1; i < list.length; i += 1) {
+    const chats = mine ? [...list[from].querySelectorAll('.chat')] : [];
+    for (let i = from + 1; !mine && i < list.length; i += 1) {
       if (list[i].querySelector('.ml-auto .chat')) break;
       chats.push(...[...list[i].querySelectorAll('.chat')].filter((c) => {
         const r = c.getBoundingClientRect();
@@ -167,7 +174,7 @@
   }
 
   // 근거 문장이 있는 곳으로 대화창을 옮긴다. order는 기록된 턴 키를 순서대로 담은 목록이다.
-  async function jump({ key, quote, order }) {
+  async function jump({ key, quote, mine, order }) {
     if (scan) return;
     scan = { stop: false, byUser: false };
     const el = findScroller();
@@ -175,7 +182,7 @@
     let screens = 3;
     let last = 0;
     let stuck = 0;
-    let target = findQuote(key, quote);
+    let target = findQuote(key, quote, mine);
     while (!target && el && !scan.stop && stuck < 10) {
       const seen = items().map((n) => rank.get(n.dataset.key)).filter((i) => i !== undefined);
       // 기록에 없는 턴만 보이면 기록을 시작하기 전이므로 아래로 내려간다.
@@ -186,7 +193,7 @@
       const height = el.scrollHeight;
       await step(el, dir * screens);
       stuck = Math.abs(el.scrollTop - before) < 1 && el.scrollHeight === height ? stuck + 1 : 0;
-      target = findQuote(key, quote);
+      target = findQuote(key, quote, mine);
     }
     // 새로 그려진 항목의 높이가 정해지면서 위치가 밀릴 수 있어 한 번 더 맞춘다.
     for (let i = 0; target && i < 3 && !scan.stop; i += 1) {
@@ -196,7 +203,7 @@
         el.scrollTop += at.top + Math.min(at.height, box.height) / 2 - (box.top + box.height / 2);
       }
       await sleep(80);
-      target = findQuote(key, quote) || target;
+      target = findQuote(key, quote, mine) || target;
     }
     if (target) highlight(target.range);
     const stopped = scan.stop;
@@ -237,6 +244,12 @@
   const observer = new MutationObserver(() => {
     clearTimeout(timer);
     timer = setTimeout(send, QUIET_MS);
+    // 답이 쉬지 않고 이어지면 위 타이머가 끝난 뒤에야 돌므로, 생성 중인지는 따로 살핀다.
+    if (!answering && Date.now() - peeked > 250) {
+      peeked = Date.now();
+      const now = globalThis.SJ.reader.read(document);
+      answering = !!now && now.busy;
+    }
   });
   observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['data-key', 'data-index'] });
 
