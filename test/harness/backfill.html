@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>지난 대화 읽기 점검 (가상 데이터)</title>
+<iframe src="https://frame.pingpong.ai/#run=dev" loading="lazy" style="display:none"></iframe>
+<script>
+  window.initialSearch = location.search;
+  const mem = {}, top_ = [], frame_ = [];
+  const cast = (list, m) => setTimeout(() => list.forEach((f) => f(structuredClone(m), { id: 'dev' })));
+  window.states = [];
+  window.chrome = {
+    runtime: { id: 'dev', onMessage: { addListener: (f) => top_.push(f) }, sendMessage: async (m) => cast(frame_, m) },
+    storage: { local: { get: async (k) => (k in mem ? { [k]: structuredClone(mem[k]) } : {}), set: async (o) => void Object.assign(mem, structuredClone(o)) } },
+  };
+  window.frameChrome = { runtime: { id: 'dev', onMessage: { addListener: (f) => frame_.push(f) }, sendMessage: async (m) => { if (m.state) states.push(m.state); cast(top_, m); } } };
+  // ?gap: 11~30턴을 기록한 뒤 다른 기기에서 이어 한 상황
+  if (location.search.includes('gap')) mem['sj:room:room-1'] = { userName: '지훈', characterName: '한서아', ledger: { v: 1, startedAt: 1, turns: Array.from({ length: 20 }, (_, i) => ({ key: `message-u${i + 11}`, hits: {}, nameKnown: true, complete: true })) } };
+  history.replaceState(null, '', '/rooms/room-1');
+</script>
+<iframe id="chat" src="/test/harness/frame.html#run=dev" width="600" height="620"></iframe>
+<script src="/extension/lib/detect.js"></script>
+<script src="/extension/lib/ledger.js"></script>
+<script src="/extension/panel/style.js"></script>
+<script src="/extension/panel/panel.js"></script>
+<script>
+  window.report = () => {
+    const r = mem['sj:room:room-1'], log = document.getElementById('chat').contentDocument.querySelector('[role=log]');
+    const s = SJ.ledger.summarize(r.ledger, { userNameSet: true });
+    return { states, turns: s.turns, gap: s.gap, ordered: r.ledger.turns.every((t, i, all) => !i || +t.key.slice(9) === +all[i - 1].key.slice(9) + 1), first: r.ledger.turns[0].key, user: r.userName, laugh: s.evidence.laugh.map((e) => e.turn), name: s.evidence.name.map((e) => e.turn), fromBottom: -log.scrollTop };
+  };
+  window.click = (id) => document.getElementById('simjeung-root').shadowRoot.querySelector(`[data-focus="${id}"]`).click();
+</script>

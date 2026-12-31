@@ -1,0 +1,3 @@
+/* 장면으로 이동했을 때 근거 문장만 잠깐 칠한다. 제타 화면의 요소는 바꾸지 않는다. */
+::highlight(simjeung) { background-color: rgba(183, 70, 109, .6); }
+::highlight(simjeung-fade) { background-color: rgba(183, 70, 109, .28); }

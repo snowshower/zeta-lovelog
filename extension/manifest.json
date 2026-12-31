@@ -1,0 +1,31 @@
+{
+  "manifest_version": 3,
+  "name": "러브로그",
+  "version": "0.3.0",
+  "description": "제타 대화에서 상대가 보인 사소한 반응을 모으는 다이어리",
+  "minimum_chrome_version": "111",
+  "permissions": ["storage"],
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": { "default_title": "러브로그 시연 열기", "default_icon": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" } },
+  "background": { "service_worker": "background.js" },
+  "web_accessible_resources": [
+    {
+      "resources": ["fonts/*.woff2"],
+      "matches": ["https://zeta-ai.io/*"]
+    }
+  ],
+  "content_scripts": [
+    {
+      "matches": ["https://zeta-ai.io/*"],
+      "js": ["lib/config.js", "lib/detect.js", "lib/ai.js", "lib/ledger.js", "panel/style.js", "panel/panel.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://frame.pingpong.ai/*"],
+      "js": ["frame/reader.js", "frame/main.js"],
+      "css": ["frame/highlight.css"],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ]
+}
