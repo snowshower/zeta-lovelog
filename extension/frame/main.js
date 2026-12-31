@@ -3,7 +3,7 @@
   'use strict';
   // 시연 화면은 같은 코드를 쓰되 메시지 통로만 바꿔 끼운다.
   const chrome = globalThis.SJ.bridge || globalThis.chrome;
-  const QUIET_MS = chrome.quietMs || 700;
+  const QUIET_MS = chrome.quietMs || 400;
   const runId = new URLSearchParams(location.hash.slice(1)).get('run') || '';
   if (window.top === window || !runId) return;
 

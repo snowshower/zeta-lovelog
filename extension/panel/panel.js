@@ -3,9 +3,11 @@
   'use strict';
   if (window.top !== window || document.getElementById('simjeung-root')) return;
 
-  const { detect, ledger: L } = globalThis.SJ;
+  const { detect, ledger: L, ai: AI, config } = globalThis.SJ;
   // 시연 화면은 같은 코드를 쓰되 저장소와 메시지 통로만 바꿔 끼운다.
   const chrome = globalThis.SJ.bridge || globalThis.chrome;
+  // 시연에서는 AI를 쓰지 않는다. 서버 주소가 없으면 메뉴도 나오지 않는다.
+  const aiReady = !!AI && !globalThis.SJ.bridge && !!(config && config.aiEndpoint);
   // 페이지 글꼴과 구분되는 이름으로 등록한다. 시연도 같은 로컬 파일을 사용한다.
   const fontBase = typeof chrome.runtime.getURL === 'function'
     ? chrome.runtime.getURL('fonts/')
@@ -22,7 +24,7 @@
     name: '처음 내 이름을 부른 순간',
     laugh: '처음 웃은 순간',
     blush: '처음 얼굴을 붉힌 순간',
-    avert: '처음 시선을 돌린 순간',
+    avert: '내 웃음에 시선을 돌린 순간',
   };
 
   // 특별한 순간의 문구. 내가 먼저 한 것과 상대가 처음 해 준 것을 나란히 둔다.
@@ -46,7 +48,14 @@
   // 이름을 나중에 알아서 아직 호명을 찾아보지 않은 턴이 있다.
   let lastName = ''; // 가장 최근에 대화할 때 쓴 프로필 이름
   let effects = true; // 심박수 변화와 알림
-  let beat = null; // 하트가 뛰는 중이면 { kind: 'glow' | 'first' | 'unlock', bpm, start }
+  let beat = null; // 하트가 뛰는 중이면 { kind: 'stir' | 'first' | 'unlock', start }
+  let aiCode = ''; // 저장된 초대 코드
+  let aiDraft = '';
+  let aiBusy = false;
+  let aiNote = null; // 마지막으로 AI를 쓰지 못한 까닭: code | limit | down
+  const waiting = new Set(); // AI의 판정을 기다리는 턴. 그동안은 규칙의 판정을 보여 준다.
+  const asked = new Map(); // 이 접속에서 AI에게 보낸 턴과 그때의 글 표시
+  let warmed = 0;
   let beatTimer = 0;
   let sparkle = null; // 새 해금 카드를 처음 열 때만 반짝인다. { key, start }
   const nameStale = (record) => !!record.userName && record.ledger.turns.some((t) => t.complete && !t.nameKnown);
@@ -83,6 +92,7 @@
     // 러브로그를 켜기 전 대화는 대상이 아니다. 위로 스크롤해도 기록을 시작한 턴보다 앞은 버린다.
     const start = record.ledger.turns[0];
     const from = start ? snap.turns.findIndex((t) => t.key === start.key) : -1;
+    const stored = new Map(record.ledger.turns.filter((t) => t.ai).map((t) => [t.key, t]));
     return snap.turns.slice(Math.max(0, from)).map((t) => {
       const found = detect.detectTurn(t, names);
       // 제타에서 이름을 바꿨어도 예전 이름으로 부른 순간은 그대로 남긴다.
@@ -90,6 +100,13 @@
         if (found.hits.name) break;
         const past = detect.detectTurn(t, { ...names, userName: old }).hits.name;
         if (past) found.hits.name = past;
+      }
+      const old = AI && stored.get(t.key);
+      // AI가 읽은 턴은 글이 그대로인 동안 그 판정을 지킨다. 이름만 다시 찾는다.
+      if (old && old.ai === AI.sigOf(t)) {
+        const { name: _name, ...rest } = old.hits;
+        const hits = found.hits.name ? { name: found.hits.name, ...rest } : rest;
+        return { ...old, hits, nameKnown: found.nameKnown, complete: t.complete };
       }
       return { key: t.key, complete: t.complete, ...found };
     });
@@ -116,9 +133,23 @@
       lastName = snap.userName;
       await chrome.storage.local.set({ 'sj:profile': { name: lastName } });
     }
-    const merged = L.merge(record.ledger, judge(snap, record), { tailKnown: snap.tailKnown, whole: snap.whole, now: Date.now() });
+    // 방금 받은 답은 규칙의 판정을 바로 보여 주고, AI의 판정이 오면 바꾼다. 알림은 AI의 판정을 기다린다.
+    const turn = snap.turns[snap.turns.length - 1];
+    const useAi = aiReady && record.ai && aiCode;
+    // 보낸 뒤에 말풍선이 더 붙어 글이 바뀌었으면 다시 묻는다.
+    const asks = useAi && turn && turn.complete && (snap.fresh || (asked.has(turn.key) && asked.get(turn.key) !== AI.sigOf(turn)));
+    if (asks) {
+      waiting.add(turn.key);
+      asked.set(turn.key, AI.sigOf(turn));
+    } else if (useAi && snap.busy && Date.now() - warmed > 240000) {
+      // 답이 만들어지는 동안 서버를 미리 깨워 둔다. 대화는 보내지 않는다.
+      warmed = Date.now();
+      post('sj:ai-check', { code: aiCode });
+    }
+    const judged = judge(snap, record);
+    const merged = L.merge(record.ledger, judged, { tailKnown: snap.tailKnown, whole: snap.whole, now: Date.now() });
     const next = { ...record, ledger: merged.ledger };
-    const news = snap.fresh ? receive(snap, record.ledger, next) : null;
+    const news = snap.fresh && turn && !asks ? receive(turn.key, record.ledger, next) : null;
     if (JSON.stringify(next) !== JSON.stringify(stored)) await chrome.storage.local.set({ [id]: next });
     if (!current || current.id !== id) {
       openRow = null;
@@ -128,13 +159,52 @@
     current = { id, roomId, record: next, snapshot: snap };
     if (scan === 'running' && !hasGap(next) && !nameStale(next)) post('sj:backfill-enough');
     if (news) celebrate(news, next);
+    if (asks && effects && L.gainOf(judged[judged.length - 1])) startBeat('stir');
+    render();
+    if (asks) askAi(id, turn, record, judged[judged.length - 1], snap.userName);
+  }
+
+  async function askAi(id, turn, record, rule, userAlias) {
+    let answer;
+    try {
+      const names = { characterName: record.characterName, userName: record.userName, userAlias };
+      answer = await chrome.runtime.sendMessage({ type: 'sj:ai', body: AI.bodyOf(turn, names) });
+    } catch {
+      answer = null;
+    }
+    enqueue(() => settle(id, turn, record.characterName, rule, answer));
+  }
+
+  // AI의 판정이 왔거나 실패했을 때 기다리던 턴을 확정한다. 실패하면 규칙의 판정을 쓴다.
+  async function settle(id, turn, characterName, rule, answer) {
+    // 그사이 글이 바뀌어 다시 물었으면 나중 판정만 쓴다.
+    if (asked.get(turn.key) !== AI.sigOf(turn)) return;
+    waiting.delete(turn.key);
+    const usable = answer && Array.isArray(answer.events);
+    aiNote = usable ? null : (answer && answer.error) || 'down';
+    const stored = await load(id);
+    const at = stored.ledger.turns.findIndex((t) => t.key === turn.key);
+    // 기다리는 동안 답을 지웠거나 관찰 상대를 바꿨으면 화면을 다시 읽는다.
+    if (at < 0 || stored.characterName !== characterName) return rescan();
+    const { key: _key, complete: _complete, ...ruled } = rule;
+    const verdict = usable ? AI.verdictOf(turn, answer, rule) : ruled;
+    const turns = stored.ledger.turns.slice();
+    turns[at] = { key: turn.key, ...verdict, complete: true, ...(turns[at].gap ? { gap: true } : {}) };
+    const next = { ...stored, ledger: { ...stored.ledger, turns } };
+    // 미리 보여 준 규칙의 판정은 아직 알리지 않은 것이므로 새 답으로 보고 알림을 정한다.
+    const unseen = { ...stored.ledger, turns: stored.ledger.turns.filter((t) => t.key !== turn.key) };
+    const news = receive(turn.key, unseen, next);
+    if (news) news.stir = L.gainOf(turns[at]) > L.gainOf(rule);
+    await chrome.storage.local.set({ [id]: next });
+    if (!current || current.id !== id) return;
+    current = { ...current, record: next };
+    if (news) celebrate(news, next);
     render();
   }
 
   // 방금 만들어진 답이면 새 카드가 생겼는지 본다. 다시 읽기, 재진입, 과거 대화는 여기로 오지 않는다.
-  function receive(snap, before, next) {
-    const turn = snap.turns[snap.turns.length - 1];
-    const saved = turn && next.ledger.turns.find((t) => t.key === turn.key);
+  function receive(key, before, next) {
+    const saved = next.ledger.turns.find((t) => t.key === key);
     if (!saved || !saved.complete) return null;
     // 지난 메시지를 고치거나 취소해서 끝 턴이 그대로면 새 답이 아니다.
     const old = before.turns.find((t) => t.key === saved.key);
@@ -145,24 +215,25 @@
       next.unread = [...new Set([...(next.unread || []), saved.key])];
       if (!found.quiet) next.alerts = [...alerts, saved.key].slice(-50);
     }
-    return { card: found && !found.quiet ? found.card : null, glow: Object.keys(saved.hits).length > 0 };
+    return { card: found && !found.quiet ? found.card : null, stir: L.gainOf(saved) > 0 };
   }
 
-  function celebrate({ card, glow }, record) {
+  function celebrate({ card, stir }, record) {
     if (!effects) return;
     if (card) {
-      startBeat(card.link ? 'unlock' : 'first', card.link ? 112 : 92, 4000);
+      startBeat(card.link ? 'unlock' : 'first');
       showToast(card, record);
-    } else if (glow && !(beat && beat.bpm > 72)) startBeat('glow', 72, 180);
+    } else if (stir) startBeat('stir');
   }
 
-  function startBeat(kind, bpm, ms) {
+  // 하트가 뛰는 움직임만 맡는다. 숫자는 기록에서 계산하므로 다음 답까지 이어진다.
+  function startBeat(kind) {
     clearTimeout(beatTimer);
-    beat = { kind, bpm, start: Date.now() };
+    beat = { kind, start: Date.now() };
     beatTimer = setTimeout(() => {
       beat = null;
       render();
-    }, ms);
+    }, 4000);
   }
 
   async function markRead(key) {
@@ -350,19 +421,58 @@
     const el = h('span', { class: beat ? `pulse ${beat.kind}` : 'pulse', 'aria-hidden': 'true' }, '♥');
     return beat ? resume(el, beat.start) : el;
   };
+  // 숫자가 바뀌면 굴러가듯 세어 보인다.
+  const ROLL = 700;
+  let shown = null; // { id, bpm, from, start }
+  const rolled = () => {
+    const k = Math.min(1, (Date.now() - shown.start) / ROLL);
+    return Math.round(shown.from + (shown.bpm - shown.from) * (1 - (1 - k) ** 3));
+  };
+  function track(bpm) {
+    const { id } = current;
+    if (!shown || shown.id !== id) shown = { id, bpm, from: bpm, start: 0 };
+    if (shown.bpm === bpm) return;
+    const now = Date.now();
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    shown = { id, bpm, from: still ? bpm : rolled(), start: now };
+    const roll = () => {
+      const el = shadow.querySelector('.view .bpm');
+      if (!shown || shown.start !== now || !effects) return;
+      if (el) el.textContent = rolled();
+      if (Date.now() - now < ROLL) setTimeout(roll, 40);
+    };
+    roll();
+  }
+  // 바로 앞 답보다 얼마나 오르내렸는지. 기록에서 계산하므로 다음 답이 올 때까지 남는다.
+  const change = (diff) => diff !== 0 && resume(h('span', { class: diff > 0 ? 'change up' : 'change', 'aria-label': `바로 앞보다 ${Math.abs(diff)} ${diff > 0 ? '올랐어요' : '내렸어요'}`, role: 'img' }, diff > 0 ? `+${diff}` : `−${-diff}`), shown.start);
   // 하트를 누르면 심박수 변화와 알림을 함께 끄고 켠다. 기록은 그대로 쌓인다.
-  const heartRow = (record) =>
-    h(
+  const heartRow = (record) => {
+    const list = L.beats(record.ledger, { userNameSet: !!record.userName });
+    const bpm = list.length ? list.at(-1).bpm : 72;
+    const diff = bpm - (list.length > 1 ? list.at(-2).bpm : 72);
+    track(bpm);
+    const warm = effects && bpm > 76;
+    const el = heart();
+    // 들떠 있는 동안 그 빠르기로 작게 뛴다. 다시 그려도 박자가 이어지게 한다.
+    if (warm && !beat) {
+      const period = Math.round(60000 / bpm);
+      el.classList.add('live');
+      el.style.setProperty('--period', `${period}ms`);
+      el.style.setProperty('--since', `${-(Date.now() % period)}ms`);
+    }
+    return h(
       'div',
-      { class: 'beat' },
+      { class: `beat${warm ? ' warm' : ''}${effects && bpm >= 100 ? ' hot' : ''}` },
       h(
         'button',
-        { class: effects ? 'heart-switch' : 'heart-switch off', 'data-focus': 'effects', 'aria-label': effects ? '심박수와 알림 끄기' : '심박수와 알림 켜기', title: `${effects ? '심박수와 알림 끄기' : '심박수와 알림 켜기'} (연출을 위한 가상 심박수예요)`, onclick: () => enqueue(toggleEffects) },
-        heart()
+        { class: effects ? `heart-switch${bpm > 72 ? ' warm' : ''}` : 'heart-switch off', 'data-focus': 'effects', 'aria-label': effects ? '심박수와 알림 끄기' : '심박수와 알림 켜기', title: `${effects ? '심박수와 알림 끄기' : '심박수와 알림 켜기'} (연출을 위한 가상 심박수예요)`, onclick: () => enqueue(toggleEffects) },
+        el
       ),
-      h('span', { class: 'bpm' }, effects ? String(beat ? beat.bpm : 72) : '--'),
+      h('span', { class: 'bpm' }, effects ? String(rolled()) : '--'),
+      effects && change(diff),
       h('span', { class: 'meta' }, h('span', { class: 'whose' }, `${shortName(record)}의`), '심박수')
     );
+  };
   async function toggleEffects() {
     effects = !effects;
     if (!effects) {
@@ -381,8 +491,8 @@
   };
 
   function rows(sum) {
-    // 시선 돌림은 첫 순간과 장면 연결에만 쓰고 횟수로는 보여 주지 않는다.
-    return detect.ACTIONS.filter((a) => a.id !== 'avert').map(({ id, label }) => {
+    // 시선 돌림은 첫 순간과 장면 연결에만 쓰고 횟수로는 보여 주지 않는다. 홍조는 표정 변화에 들어 있다.
+    return detect.ACTIONS.filter((a) => a.id !== 'avert' && a.id !== 'blush').map(({ id, label }) => {
       if (openRow && openRow !== id) return null;
       const count = sum.counts[id];
       const open = openRow === id;
@@ -409,6 +519,67 @@
       else body = [jumpHint(), h('ul', {}, sum.evidence[id].slice().reverse().map((e) => h('li', {}, quoteButton(e, `quote-${id}-${e.key}`))))];
       return [h('button', { class: 'link', 'data-focus': `row-${id}`, 'aria-expanded': 'true', onclick: () => { openRow = null; render(`row-${id}`); shadow.querySelector('.panel').scrollTop = 0; } }, '← 이전'), h('h3', {}, label), h('div', { class: 'evidence' }, body)];
     });
+  }
+
+  async function setAi(on) {
+    if (!current || aiBusy) return;
+    const { id } = current;
+    const code = aiCode || aiDraft.trim();
+    if (on && !code) return;
+    if (on) {
+      aiBusy = true;
+      render();
+      const got = await chrome.runtime.sendMessage({ type: 'sj:ai-check', code }).catch(() => null);
+      aiBusy = false;
+      aiNote = got && got.ok ? null : (got && got.error) || 'down';
+      if (aiNote) {
+        if (aiNote === 'code') aiCode = '';
+        return render();
+      }
+      aiCode = code;
+      aiDraft = '';
+    }
+    enqueue(async () => {
+      if (on) await chrome.storage.local.set({ 'sj:ai': { code } });
+      const record = { ...(await load(id)), ai: on };
+      await chrome.storage.local.set({ [id]: record });
+      aiNote = null;
+      if (current && current.id === id) current = { ...current, record: { ...current.record, ai: on } };
+      render();
+    });
+  }
+
+  const AI_NOTES = {
+    code: '초대 코드가 맞지 않아요.',
+    limit: '오늘 쓸 수 있는 횟수를 다 썼거나 답이 너무 빨리 이어졌어요.',
+    down: '지금은 연결이 되지 않아요.',
+  };
+  const closeAi = () => { openRow = null; render('ai'); shadow.querySelector('.panel').scrollTop = 0; };
+  // 대화가 밖으로 나가는 기능이므로 방마다 따로 켠다.
+  function aiLink(record) {
+    if (!aiReady) return null;
+    const on = record.ai && aiCode;
+    const text = !on ? '작은 반응 더 꼼꼼히 찾기' : aiNote ? '지금은 간단하게만 기록할 수 있어요' : waiting.size ? '러브로그를 쓰고 있어요…' : '다음 이야기를 기다리고 있어요';
+    return h('button', { class: 'link ai-link', 'data-focus': 'ai', onclick: () => { openRow = 'ai'; aiNote = on ? aiNote : null; render('ai-back'); shadow.querySelector('.panel').scrollTop = 0; } }, `${text} ›`);
+  }
+  function aiPage(record) {
+    const on = record.ai && aiCode;
+    const note = aiNote && h('p', { class: 'meta ai-note', role: 'status' }, AI_NOTES[aiNote], on && ' 그동안은 간단하게 기록해요.');
+    return [
+      h('button', { class: 'link', 'data-focus': 'ai-back', onclick: closeAi }, '← 이전'),
+      h('h3', {}, '더 꼼꼼하게 기록하기'),
+      h('div', { class: 'ai-page' },
+        h('p', {}, on ? 'AI가 이 방의 새 답을 읽고, 놓치기 쉬운 작은 반응까지 찾고 있어요.' : 'AI가 이 방의 새 답을 읽고, 놓치기 쉬운 작은 반응까지 찾아요.'),
+        h('p', {}, '새 답과 바로 앞에 내가 쓴 글, 두 사람의 이름만 보내요. 지난 대화는 보내지 않아요.'),
+        h('p', {}, '러브로그 서버를 거쳐 Anthropic의 AI로 전해져요. 러브로그는 저장하지 않고, Anthropic은 정책에 따라 일정 기간 보관할 수 있어요.'),
+        h('p', {}, on ? '끄면 놓치거나 잘못 세는 반응이 더 많아져요. 지금까지의 기록은 그대로 남아요.' : '켜지 않으면 놓치거나 잘못 세는 반응이 더 많아요. 언제든 끌 수 있어요.'),
+        !on && !aiCode && h('label', { class: 'ai-code' }, '초대 코드',
+          h('input', { type: 'text', 'data-focus': 'ai-code', autocomplete: 'off', spellcheck: 'false', maxlength: '100', value: aiDraft,
+            oninput: (e) => { aiDraft = e.target.value; },
+            onkeydown: (e) => { if (e.key === 'Enter' && !e.isComposing) setAi(true); } })),
+        note,
+        h('button', { class: 'save', 'data-focus': 'ai-set', disabled: aiBusy, onclick: () => setAi(!on) }, aiBusy ? '확인하고 있어요…' : on ? '이 방에서 끄기' : '동의하고 켜기')),
+    ];
   }
 
   function who(record) {
@@ -771,6 +942,7 @@
     view.setAttribute('data-effects', 'on');
     view.style.setProperty('--reveal-since', `${revealStart - Date.now()}ms`);
     const active = focus || (shadow.activeElement && shadow.activeElement.getAttribute('data-focus'));
+    const caret = shadow.activeElement && shadow.activeElement.tagName === 'INPUT' ? shadow.activeElement.selectionStart : aiDraft.length;
     const scroller = shadow.querySelector('.panel');
     const top = scroller ? scroller.scrollTop : 0;
 
@@ -800,8 +972,8 @@
           page === 0 && !focused && h('p', { class: 'meta started' }, since(current.record)),
           page === 0 && !focused && backfill(current.record),
           page === 0 && (openRow
-            ? h('section', { class: 'evidence-page' }, rows(sum))
-            : h('section', { class: 'observation' }, h('h2', { class: 'section-label' }, PAGES[0].name), h('div', { class: 'counter-grid' }, rows(sum)))),
+            ? h('section', { class: 'evidence-page' }, openRow === 'ai' ? aiPage(current.record) : rows(sum))
+            : h('section', { class: 'observation' }, h('h2', { class: 'section-label' }, PAGES[0].name), h('div', { class: 'counter-grid' }, rows(sum)), aiLink(current.record))),
           page > 0 && h('section', { class: openCard ? 'detail-page' : `timeline page-${page}` }, !openCard && h('h2', {}, PAGES[page].name), entries),
           !focused && !away && pager(),
           away && h('div', { class: 'bottom' }, h('button', { class: 'save', 'data-focus': 'to-bottom', onclick: () => post('sj:bottom') }, '최신 대화로 돌아가기 ↓')),
@@ -814,6 +986,8 @@
     if (active) {
       const el = shadow.querySelector(`[data-focus="${active}"]`);
       if (el) el.focus({ preventScroll: true });
+      // 다시 그려도 쓰던 자리에서 이어 쓴다.
+      if (el && el.tagName === 'INPUT') el.setSelectionRange(caret, caret);
     }
   }
 
@@ -866,7 +1040,8 @@
   document.documentElement.append(host);
   render();
   enqueue(async () => {
-    const got = { ...(await chrome.storage.local.get('sj:settings')), ...(await chrome.storage.local.get('sj:profile')) };
+    const got = { ...(await chrome.storage.local.get('sj:settings')), ...(await chrome.storage.local.get('sj:profile')), ...(await chrome.storage.local.get('sj:ai')) };
+    if (got['sj:ai']) aiCode = got['sj:ai'].code || '';
     if (got['sj:profile']) lastName = got['sj:profile'].name || '';
     if (got['sj:settings']) effects = got['sj:settings'].effects !== false;
   });

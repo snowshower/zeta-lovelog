@@ -22,9 +22,7 @@
         fresh.push(kept);
       } else {
         const next = { key: t.key, hits: t.hits, nameKnown: t.nameKnown, complete: !!t.complete };
-        if (t.scene) next.scene = t.scene;
-        if (t.mine) next.mine = t.mine;
-        if (t.tense) next.tense = true;
+        for (const k of ['scene', 'mine', 'tense', 'flutter', 'ai']) if (t[k]) next[k] = t[k];
         fresh.push(next);
       }
     }
@@ -58,22 +56,27 @@
   }
 
   function summarize(ledger, { userNameSet = false } = {}) {
-    const ids = ['name', 'laugh', 'blush', 'avert', 'gaze'];
+    const ids = ['name', 'laugh', 'face', 'blush', 'avert', 'gaze'];
     const evidence = Object.fromEntries(ids.map((id) => [id, []]));
     const done = ledger.turns.filter((t) => t.complete);
     let n = 0;
     for (const t of done) {
       n += 1;
       for (const id of ids) {
-        if (t.hits[id]) evidence[id].push({ turn: n, key: t.key, ...t.hits[id] });
+        // 표정 변화는 홍조까지 함께 센다.
+        const hit = t.hits[id] || (id === 'face' && t.hits.blush);
+        if (hit) evidence[id].push({ turn: n, key: t.key, ...hit });
       }
     }
     const counts = Object.fromEntries(ids.map((id) => [id, evidence[id].length]));
     if (!userNameSet) counts.name = null;
-    // 바라봄은 목록에만 남기고 카드로 만들지 않는다.
+    // 바라봄과 표정 변화는 목록에만 남기고 카드로 만들지 않는다. 홍조는 따로 카드가 된다.
+    // 시선 돌림은 지루하거나 딴 일을 할 때도 나온다. 내가 웃은 것을 보다가 돌린 때만 설렌 순간으로 본다.
+    const shy = (e) => { const t = done[e.turn - 1]; return !!t.scene && !t.tense; };
     const firsts = ids
-      .filter((id) => id !== 'gaze' && counts[id])
-      .map((id) => ({ action: id, ...evidence[id][0] }))
+      .filter((id) => id !== 'gaze' && id !== 'face')
+      .map((id) => ({ action: id, ...(id === 'avert' ? evidence[id].find(shy) : evidence[id][0]) }))
+      .filter((f) => f.key)
       .sort((a, b) => b.turn - a.turn);
     return { turns: n, counts, evidence, firsts, cards: cardsOf(done, firsts), gap: ledger.turns.some((t) => t.gap) };
   }
@@ -120,7 +123,35 @@
     return { card, quiet: card.turn <= QUIET_START || recent || !!done[card.turn - 1].tense };
   }
 
-  const api = { emptyLedger, merge, summarize, announce };
+  const REST = 72;
+  const LIVELY = 108;
+  const GAIN = { gaze: 6, name: 10, face: 10, avert: 10, laugh: 14, blush: 16 };
+
+  // 한 답에 담긴 반응의 크기. 설렘이 아니어도 화나 긴장으로 마음이 흔들리면 심장은 빨리 뛴다.
+  const gainOf = (t) => Object.keys(GAIN).reduce((n, id) => n + (t.hits[id] ? GAIN[id] : 0), (t.flutter ? 12 : 0) + (t.tense ? 14 : 0));
+  const STRONG = 16;
+
+  // 가상 심박수. 답마다 들뜬 만큼의 절반이 가라앉고 새 반응만큼 오른다. 처음은 92, 특별한 순간은 112까지 오른다.
+  // 끝난 답마다 그때의 심박수를 차례로 돌려준다.
+  function beats(ledger, { userNameSet = false } = {}) {
+    const out = [];
+    const cards = new Map(summarize(ledger, { userNameSet }).cards.map((c) => [c.key, c]));
+    let extra = 0;
+    for (const t of ledger.turns) {
+      if (!t.complete) continue;
+      const gain = gainOf(t);
+      // 크게 흔들린 답에서는 바로 앞보다 내려가지 않는다. 특별한 순간의 112만 108로 돌아온다.
+      extra = Math.min(LIVELY - REST, Math.max(extra / 2 + gain, gain >= STRONG ? extra : 0));
+      const card = !t.tense && cards.get(t.key);
+      if (card) extra = Math.max(extra, card.link ? 40 : 20);
+      if (extra < 2) extra = 0;
+      out.push({ key: t.key, bpm: REST + Math.round(extra) });
+    }
+    return out;
+  }
+  const pulse = (ledger, opts) => (beats(ledger, opts).at(-1) || { bpm: REST }).bpm;
+
+  const api = { emptyLedger, merge, summarize, announce, gainOf, beats, pulse };
   root.SJ = Object.assign(root.SJ || {}, { ledger: api });
   if (typeof module !== 'undefined') module.exports = api;
 })(globalThis);

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "러브로그",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "제타 대화에서 상대가 보인 사소한 반응을 모으는 다이어리",
   "minimum_chrome_version": "111",
   "permissions": ["storage"],
@@ -17,7 +17,7 @@
   "content_scripts": [
     {
       "matches": ["https://zeta-ai.io/*"],
-      "js": ["lib/detect.js", "lib/ledger.js", "panel/style.js", "panel/panel.js"],
+      "js": ["lib/config.js", "lib/detect.js", "lib/ai.js", "lib/ledger.js", "panel/style.js", "panel/panel.js"],
       "run_at": "document_idle"
     },
     {

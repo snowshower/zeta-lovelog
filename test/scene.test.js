@@ -104,9 +104,15 @@ test('턴 번호와 상관없이 가장 가까운 앞 장면과 잇는다', () =
   assert.deepEqual([card.key, card.link.key, card.link.far], ['d', 'b', false]);
 });
 test('같은 턴의 두 처음은 카드 한 장이다', () => {
-  const { cards } = summarize(ledgerOf([T('a', ['blush', 'avert'])]), named);
+  const { cards } = summarize(ledgerOf([T('a', ['blush', 'avert'], SCENE)]), named);
   assert.equal(cards.length, 1);
   assert.deepEqual(cards[0].items.map((f) => f.action), ['blush', 'avert']);
+});
+test('시선 돌림은 내 웃음을 보다가 돌린 때만 설렌 순간이 된다', () => {
+  const cards = (...t) => summarize(ledgerOf(t), named).cards.map((c) => c.key);
+  assert.deepEqual(cards(T('a', ['avert']), T('b', ['gaze', 'avert'])), []);
+  assert.deepEqual(cards(T('a', ['avert']), T('b', ['gaze', 'avert'], SCENE), T('c', ['gaze', 'avert'], SCENE)), ['b']);
+  assert.deepEqual(cards(T('a', ['gaze', 'avert'], { ...SCENE, tense: true })), []);
 });
 test('초반 5턴과 직전 알림 뒤 5턴은 조용히 저장한다', () => {
   assert.equal(announce(ledgerOf([...filler(4), T('x', ['laugh'])]), 'x').quiet, true);

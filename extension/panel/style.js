@@ -42,7 +42,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .bpm { font-size: 18px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .pulse { display: inline-block; color: #B7466D; }
 .beat .pulse { font-size: 18px; line-height: 1; }
-.glow { color: #E0709A; }
+.stir { color: #E0709A; animation: beat 650ms ease-in-out var(--since, 0ms) 1; }
 .first { animation: beat 650ms ease-in-out var(--since, 0ms) 1; }
 .unlock.pulse { animation: beat 270ms ease-in-out var(--since, 0ms) 2; }
 @keyframes beat { 50% { transform: scale(1.22); } }
@@ -283,6 +283,7 @@ header { background: linear-gradient(90deg, #6b4c384d 0, #7a5c4526 7px, #7a5c451
 .beat .meta { overflow: hidden; text-overflow: ellipsis; }
 .heart-switch { position: relative; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 50%; background: none; }
 .beat .heart-switch .pulse { font-size: 26px; }
+.heart-switch.warm .pulse { color: #E0709A; }
 .heart-switch.off .pulse { color: #c9bab8; }
 .heart-switch.off + .bpm { color: #a8999c; }
 .panel { display: flex; flex-direction: column; width: min(304px, calc(100vw - 42px)); height: min(650px, calc(100dvh - 62px)); max-height: none; }
@@ -415,5 +416,25 @@ header { background: linear-gradient(90deg, #6b4c384d 0, #7a5c4526 7px, #7a5c451
 .of-2 .photo em { font-size: 13px; }
 @media (max-height: 712px) { .photo small { font-size: 12.5px; } }
 @media (max-height: 712px) { .album { zoom: .8; } }
+.observation .ai-link { width: 100%; margin-top: 6px; padding: 6px 0; text-align: center; font-size: 16px; line-height: 1.4; }
+.ai-page p { margin: 0 0 8px; font: 13px/1.65 'Malgun Gothic', '맑은 고딕', system-ui, sans-serif; color: #5b4650; word-break: keep-all; }
+.ai-page .ai-note { color: #963B57; }
+.ai-code { display: block; margin: 6px 0 8px; font: 700 13px/1.6 'Malgun Gothic', '맑은 고딕', system-ui, sans-serif; color: #5b4650; }
+.ai-code input { display: block; box-sizing: border-box; width: 100%; min-height: 38px; margin-top: 4px; padding: 0 10px; font: 14px 'Malgun Gothic', '맑은 고딕', system-ui, sans-serif; color: #3d2b34; background: #fffdfa; border: 1px solid #bda3a8; border-radius: 8px; }
+.ai-page .save { width: 100%; min-height: 40px; }
+.ai-page .save:disabled { opacity: .55; }
+.beat .bpm { font-size: 28px; line-height: 1.1; }
+.beat { transition: transform 160ms ease, box-shadow 160ms ease, background-color 600ms ease; }
+.beat.warm { background: linear-gradient(160deg, #fde3eb, #f3b9cd); }
+.beat.warm .bpm { color: #a03a62; }
+.beat.hot { background: linear-gradient(160deg, #fbcfdd, #ea8fb0); box-shadow: 0 0 0 .5px #cfb3b6, 0 0 12px #e8769f88, 1px 2px 3px #6b4c3838; }
+.beat.hot .bpm, .beat.hot .meta { color: #7d1f45; }
+.beat.hot .heart-switch .pulse { color: #c92f66; }
+.pulse.live { animation: live var(--period, 800ms) ease-in-out var(--since, 0ms) infinite; }
+@keyframes live { 0%, 45%, 100% { transform: scale(1); } 20% { transform: scale(1.16); } }
+.change { position: absolute; z-index: 2; top: -13px; left: -14px; padding: 0 7px; border-radius: 11px; background: #8d7f88; color: #fff; font: 700 13px/22px 'Malgun Gothic', '맑은 고딕', system-ui, sans-serif; pointer-events: none; animation: change 450ms ease-out var(--since, 0ms) both; }
+.change.up { background: #c22f65; }
+@keyframes change { 0% { opacity: 0; transform: translateY(8px) scale(.7); } 60% { opacity: 1; transform: translateY(-2px) scale(1.12); } }
+@media (prefers-reduced-motion: reduce) { .change, .pulse.live { animation: none !important; } .beat { transition: none; } }
 `,
 });
